@@ -140,6 +140,10 @@ def procesar_hilo(gmail, thread_id: str):
 def ciclo(gmail):
     # 1) pedidos nuevos; 2) hilos en ENVIOS donde el cliente respondió. Se excluyen los que las personas ya movieron.
     ya_movidos = "-label:pago -label:revisa-sandra -label:productos-despachados"
+    if Config.MODO == "live":
+        # avisos de "pedido cancelado" que lleguen a la bandeja de entrada: pasan a PEDIDOS PAGINA
+        for tid in gmail.buscar(f'in:inbox from:{Config.CORREO_PEDIDOS} (subject:"se ha cancelado" OR subject:"pedido cancelado")', 50):
+            gmail.pasar_a(tid, "PEDIDOS PAGINA", "INBOX")
     hilos = gmail.buscar_versiones(
         f"from:{Config.CORREO_PEDIDOS} newer_than:{Config.DIAS_ATRAS}d "
         f"(subject:\"Número de pedido\" OR subject:\"Nuevo pedido\") {ya_movidos}")
