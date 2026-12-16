@@ -95,8 +95,7 @@ def procesar_hilo(gmail, thread_id: str):
             _, cuerpo = mensajes.pedir_datos(pedido.get("nombre_cliente"), numero, d.faltantes)
         # Una vez enviado, la respuesta queda en el hilo (SENT a un correo externo) y ya_procesado()
         # lo salta en los ciclos siguientes: no se reenvía.
-        gmail.enviar(email, asunto_hilo, cuerpo, cc=Config.CORREO_PEDIDOS,
-                     thread_id=thread_id, responde_a=ultimo)
+        gmail.enviar(email, asunto_hilo, cuerpo, thread_id=thread_id, responde_a=ultimo)
         gmail.poner_etiqueta(thread_id, "ENVIOS")
     elif d.accion == "revision_humana":
         # solo etiquetas que ya existen: queda en ENVIOS, sin respuesta del sistema, para que una persona lo atienda
