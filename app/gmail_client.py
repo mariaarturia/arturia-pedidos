@@ -56,6 +56,7 @@ class Gmail:
         textos, adjuntos = [], []
         self._recorrer(m["id"], m["payload"], textos, adjuntos)
         return {"id": m["id"], "etiquetas": m.get("labelIds", []), "asunto": h.get("subject", ""),
+                "message_id": h.get("message-id", ""), "references": h.get("references", ""),
                 "de": parseaddr(h.get("from", ""))[1].lower(), "para": h.get("to", ""),
                 "fecha_ms": int(m.get("internalDate", 0)), "texto": "\n".join(textos),
                 "adjuntos": adjuntos}
@@ -84,12 +85,19 @@ class Gmail:
         return base64.urlsafe_b64decode(r["data"])
 
     # ---- escritura (solo en modo live)
-    def enviar(self, para, asunto, cuerpo, cc=None, thread_id=None):
+    def enviar(self, para, asunto, cuerpo, cc=None, thread_id=None, responde_a=None):
+        """Responde DENTRO del hilo del pedido (threadId + asunto 'Re:' + In-Reply-To/References),
+        pero dirigido al cliente (To) con gerencia en copia."""
         m = EmailMessage()
         m["To"], m["Subject"] = para, asunto
         if cc:
             m["Cc"] = cc
+        if responde_a and responde_a.get("message_id"):
+            m["In-Reply-To"] = responde_a["message_id"]
+            refs = (responde_a.get("references") or "").strip()
+            m["References"] = (refs + " " + responde_a["message_id"]).strip()
         m.set_content(cuerpo)
         body = {"raw": base64.urlsafe_b64encode(m.as_bytes()).decode()}
-        # Va como correo NUEVO al cliente; no se pega al hilo interno (ese hilo es gerencia -> cotizaciones).
+        if thread_id:
+            body["threadId"] = thread_id
         return self.api.users().messages().send(userId="me", body=body).execute()
