@@ -1,0 +1,100 @@
+"""Effi (API de solo lectura): guías de transporte. Base https://effi.com.co/api, Bearer, 120 peticiones/min."""
+import re
+import time
+from datetime import date, timedelta
+
+import requests
+
+from .config import Config
+from .reglas import norm
+
+BASE = "https://effi.com.co/api"
+RE_CORREO = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
+
+
+def _get(ruta, **params):
+    for _ in range(3):
+        r = requests.get(f"{BASE}/{ruta}", params=params, timeout=30,
+                         headers={"Authorization": f"Bearer {Config.EFFI_KEY}"})
+        time.sleep(0.6)  # tope de 120 peticiones por minuto
+        if r.status_code == 429:
+            time.sleep(int(r.headers.get("Retry-After", "5")))
+            continue
+        r.raise_for_status()
+        return r.json()
+    raise RuntimeError("Effi limitó las peticiones")
+
+
+def _lista(datos):
+    """La respuesta trae la lista dentro de alguna clave; se busca sin suponer el nombre."""
+    if isinstance(datos, list):
+        return datos
+    if isinstance(datos, dict):
+        for v in datos.values():
+            if isinstance(v, list) and (not v or isinstance(v[0], dict)):
+                return v
+        for v in datos.values():
+            if isinstance(v, dict):
+                r = _lista(v)
+                if r:
+                    return r
+    return []
+
+
+def guias_recientes(dias=10):
+    desde = (date.today() - timedelta(days=dias)).isoformat()
+    pagina, salida = 1, []
+    while pagina <= 20:
+        datos = _get("guia_transporte", desde=desde, pagina=pagina, por_pagina=100)
+        salida += _lista(datos)
+        total = ((datos or {}).get("paginacion") or {}).get("total_paginas") if isinstance(datos, dict) else None
+        if not total or pagina >= int(total):
+            break
+        pagina += 1
+    return salida
+
+
+def _planos(obj, ruta=""):
+    """Recorre un JSON anidado y devuelve (ruta_de_la_clave, valor_simple)."""
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            yield from _planos(v, f"{ruta}.{k}".lower())
+    elif isinstance(obj, list):
+        for v in obj:
+            yield from _planos(v, ruta)
+    elif obj is not None:
+        yield ruta, str(obj)
+
+
+def _primero(guia, *pistas, excluir=()):
+    for ruta, valor in _planos(guia):
+        if all(p in ruta for p in pistas) and not any(x in ruta for x in excluir) and valor.strip():
+            return valor.strip()
+    return None
+
+
+def resumen_guia(g) -> dict:
+    """Saca los datos que se validan, buscando por el nombre de la clave (no se conocen de antemano)."""
+    numero = (_primero(g, "guia", "num") or _primero(g, "num", "guia") or _primero(g, "guia", "nro")
+              or _primero(g, "numero_guia") or _primero(g, "guia", excluir=("estado", "transport", "id_", "fecha")))
+    return {
+        "numero_guia": numero,
+        "destinatario": _primero(g, "destinatario", "nombre") or _primero(g, "destinatario") or _primero(g, "cliente", "nombre"),
+        "correos": [c.lower() for _, v in _planos(g) for c in RE_CORREO.findall(v)],
+        "transportadora": _primero(g, "transportadora", "nombre") or _primero(g, "transportadora"),
+        "direccion": _primero(g, "direccion"),
+        "ciudad": _primero(g, "ciudad") or _primero(g, "municipio"),
+        "telefono": _primero(g, "telefono") or _primero(g, "celular"),
+    }
+
+
+def buscar_guia(guias, numero_pedido, nombre_cliente):
+    """Guías que mencionan el número de pedido; si no hay, las que traen el nombre del destinatario."""
+    num = re.compile(rf"(?<!\d){re.escape(str(numero_pedido))}(?!\d)")
+    por_numero = [g for g in guias if any(num.search(v) for _, v in _planos(g))]
+    if por_numero:
+        return por_numero
+    toks = [t for t in norm(nombre_cliente).split() if len(t) > 2]
+    if len(toks) < 2:
+        return []
+    return [g for g in guias if all(t in norm(" ".join(v for _, v in _planos(g))) for t in toks[:2])]
