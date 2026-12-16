@@ -3,6 +3,7 @@ import time
 
 from .config import Config
 from .etapa1 import ciclo
+from .etapa3 import ciclo3
 from .gmail_client import Gmail
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
@@ -16,6 +17,10 @@ def main():
             ciclo(gmail)
         except Exception:
             logging.exception("fallo en el ciclo")
+        try:
+            ciclo3(gmail)
+        except Exception:
+            logging.exception("fallo en la etapa 3")
         time.sleep(Config.CADA_SEGUNDOS)
 
 
