@@ -44,14 +44,13 @@ def ya_procesado(gmail, hilo) -> bool:
 
 
 def procesar_hilo(gmail, thread_id: str):
+    if thread_id in _vistos:  # ya evaluado en esta ejecución: no se vuelve a leer ni a analizar con Claude
+        return
     hilo = gmail.hilo(thread_id)
     primero = hilo["mensajes"][0]
-    if primero["de"] != Config.CORREO_PEDIDOS:
-        return
     numero = numero_de_pedido(primero["asunto"])
-    if not numero:
-        return
-    if thread_id in _vistos or ya_procesado(gmail, hilo):
+    if primero["de"] != Config.CORREO_PEDIDOS or not numero or ya_procesado(gmail, hilo):
+        _vistos.add(thread_id)
         return
 
     texto = primero["texto"]
@@ -78,6 +77,7 @@ def procesar_hilo(gmail, thread_id: str):
         _registrar(reg)
         if Config.ETIQUETAS_SOMBRA:
             gmail.poner_etiqueta(thread_id, f"SOMBRA/{d.accion}", crear=True)
+        _vistos.add(thread_id)
         return
 
     email = pedido.get("email_cliente")
