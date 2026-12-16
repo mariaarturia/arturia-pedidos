@@ -14,13 +14,13 @@ def main():
     gmail = Gmail()
     while True:
         try:
-            ciclo(gmail)
-        except Exception:
-            logging.exception("fallo en el ciclo")
-        try:
             ciclo3(gmail)
         except Exception:
             logging.exception("fallo en la etapa 3")
+        try:
+            ciclo(gmail)
+        except Exception:
+            logging.exception("fallo en el ciclo")
         time.sleep(Config.CADA_SEGUNDOS)
 
 
