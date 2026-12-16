@@ -15,7 +15,7 @@ from .reglas import TZ
 
 log = logging.getLogger("etapa1")
 RUTA_LOG = "decisiones.jsonl"
-MARCA = "BOT PROCESADO"
+_vistos = set()  # hilos ya evaluados en esta ejecución (solo para no repetir lecturas)
 RE_NUMERO = re.compile(r"(?:n[uú]mero de pedido|nuevo pedido)\s*:?\s*#?\s*(\d{4,8})", re.I)
 
 
@@ -34,8 +34,6 @@ def _registrar(reg: dict):
 def ya_procesado(gmail, hilo) -> bool:
     """Un hilo ya tuvo respuesta nuestra al cliente, o ya fue movido por humanos."""
     e = gmail.etiquetas()
-    if e.get(MARCA) and any(e[MARCA] in m["etiquetas"] for m in hilo["mensajes"]):
-        return True  # ya lo atendió este programa (evita reenviar en cada ciclo)
     ids_humanos = {e.get("PAGO"), e.get("REVISA SANDRA"), e.get("PRODUCTOS DESPACHADOS")}
     for m in hilo["mensajes"]:
         if "SENT" in m["etiquetas"] and Config.DOMINIO_INTERNO not in m["para"].lower():
@@ -53,7 +51,7 @@ def procesar_hilo(gmail, thread_id: str):
     numero = numero_de_pedido(primero["asunto"])
     if not numero:
         return
-    if ya_procesado(gmail, hilo):
+    if thread_id in _vistos or ya_procesado(gmail, hilo):
         return
 
     texto = primero["texto"]
@@ -91,25 +89,19 @@ def procesar_hilo(gmail, thread_id: str):
     asunto_hilo = primero["asunto"] if primero["asunto"].lower().startswith("re:") else "Re: " + primero["asunto"]
 
     if d.accion in ("confirmar", "pedir_datos"):
-        # primero se marca el hilo: si algo falla después, NUNCA se reenvía en bucle
-        gmail.poner_etiqueta(thread_id, MARCA, crear=True)
         if d.accion == "confirmar":
             _, cuerpo = mensajes.confirmar_pedido(pedido.get("nombre_cliente"), numero)
         else:
             _, cuerpo = mensajes.pedir_datos(pedido.get("nombre_cliente"), numero, d.faltantes)
-        try:
-            gmail.enviar(email, asunto_hilo, cuerpo, cc=Config.CORREO_PEDIDOS,
-                         thread_id=thread_id, responde_a=ultimo)
-            gmail.poner_etiqueta(thread_id, "ENVIOS")
-        except Exception as ex:
-            reg["accion"], reg["razon"] = "revision_humana", f"falló el envío: {ex!r}"
-            gmail.poner_etiqueta(thread_id, "REVISION HUMANA PEDIDOS", crear=True)
-    elif d.accion == "revision_humana":
-        gmail.poner_etiqueta(thread_id, MARCA, crear=True)
+        # Una vez enviado, la respuesta queda en el hilo (SENT a un correo externo) y ya_procesado()
+        # lo salta en los ciclos siguientes: no se reenvía.
+        gmail.enviar(email, asunto_hilo, cuerpo, cc=Config.CORREO_PEDIDOS,
+                     thread_id=thread_id, responde_a=ultimo)
         gmail.poner_etiqueta(thread_id, "ENVIOS")
-        gmail.poner_etiqueta(thread_id, "REVISION HUMANA PEDIDOS", crear=True)
-    else:  # ignorar: solo se marca para no volver a leerlo en cada ciclo
-        gmail.poner_etiqueta(thread_id, MARCA, crear=True)
+    elif d.accion == "revision_humana":
+        # solo etiquetas que ya existen: queda en ENVIOS, sin respuesta del sistema, para que una persona lo atienda
+        gmail.poner_etiqueta(thread_id, "ENVIOS")
+    _vistos.add(thread_id)
     _registrar(reg)
 
 
