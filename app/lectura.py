@@ -14,7 +14,8 @@ tipo_pago: "transferencia" | "tarjeta" | "addi" | "efectivo" | "otro",
 medio_pago_texto (tal como aparece).
 Reglas: tarjeta de crédito, débito o Wompi => "tarjeta". Pago a cuotas con Addi => "addi".
 Transferencia bancaria, Bre-B, Nequi, DaviPlata, consignación => "transferencia".
-No inventes datos. Si hay dirección de envío y de facturación, usa la de envío."""
+No inventes datos. Si hay dirección de envío y de facturación, usa la de envío.
+Si al final aparece una RESPUESTA DEL CLIENTE, sus datos nuevos (ciudad, departamento, dirección, medio de pago) tienen prioridad."""
 
 PROMPT_COMPROBANTE = """Lees un comprobante de pago colombiano (captura de app bancaria, PDF o correo).
 Devuelve SOLO un JSON con estas claves (null si no se ve):
