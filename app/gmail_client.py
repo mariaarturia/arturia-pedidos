@@ -54,6 +54,11 @@ class Gmail:
         r = self.api.users().threads().list(userId="me", q=consulta, maxResults=max_resultados).execute()
         return [t["id"] for t in r.get("threads", [])]
 
+    def buscar_versiones(self, consulta, max_resultados=100) -> dict:
+        """{id_del_hilo: historyId}. El historyId cambia cuando el hilo recibe algo nuevo."""
+        r = self.api.users().threads().list(userId="me", q=consulta, maxResults=max_resultados).execute()
+        return {t["id"]: t.get("historyId") for t in r.get("threads", [])}
+
     def hilo(self, thread_id) -> dict:
         t = self.api.users().threads().get(userId="me", id=thread_id, format="full").execute()
         return {"id": t["id"], "mensajes": [self._mensaje(m) for m in t.get("messages", [])]}
@@ -64,6 +69,7 @@ class Gmail:
         self._recorrer(m["id"], m["payload"], textos, adjuntos)
         return {"id": m["id"], "etiquetas": m.get("labelIds", []), "asunto": h.get("subject", ""),
                 "message_id": h.get("message-id", ""), "references": h.get("references", ""),
+                "bot": h.get("x-arturia-bot", ""),
                 "de": parseaddr(h.get("from", ""))[1].lower(), "para": h.get("to", ""),
                 "fecha_ms": int(m.get("internalDate", 0)), "texto": "\n".join(textos),
                 "adjuntos": adjuntos}
@@ -92,13 +98,15 @@ class Gmail:
         return base64.urlsafe_b64decode(r["data"])
 
     # ---- escritura (solo en modo live)
-    def enviar(self, para, asunto, cuerpo, cc=None, thread_id=None, responde_a=None):
+    def enviar(self, para, asunto, cuerpo, cc=None, thread_id=None, responde_a=None, marca=None):
         """Responde DENTRO del hilo del pedido (threadId + asunto 'Re:' + In-Reply-To/References),
-        pero dirigido al cliente (To) con gerencia en copia."""
+        dirigido al cliente (To). `marca` identifica los correos del sistema (cabecera X-Arturia-Bot)."""
         m = EmailMessage()
         m["To"], m["Subject"] = para, asunto
         if cc:
             m["Cc"] = cc
+        if marca:
+            m["X-Arturia-Bot"] = marca
         if responde_a and responde_a.get("message_id"):
             m["In-Reply-To"] = responde_a["message_id"]
             refs = (responde_a.get("references") or "").strip()
