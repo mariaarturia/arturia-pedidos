@@ -40,3 +40,18 @@ Por favor respóndanos a este correo con ese dato y le confirmaremos su pedido.
 {FIRMA}
 """
     return asunto, cuerpo
+
+
+def pedir_comprobante(nombre, numero, ahora=None):
+    asunto = f"Necesitamos su comprobante de pago - pedido #{numero}"
+    cuerpo = f"""{saludo(ahora)}, {primer_nombre(nombre)}:
+
+Recibimos su pedido #{numero}, pero no encontramos el soporte de su pago.
+
+Por favor respóndanos a este correo adjuntando el comprobante de pago (donde se vea el valor, la fecha, la cuenta o llave de destino y la cuenta de origen) para proceder con el envío.
+
+{PIE}
+
+{FIRMA}
+"""
+    return asunto, cuerpo
