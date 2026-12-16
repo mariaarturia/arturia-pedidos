@@ -18,6 +18,7 @@ def obtener_pedido(numero: str) -> dict | None:
         "fecha": (o.get("date_created") or "")[:10],
         "shipping": o.get("shipping") or {},
         "billing": o.get("billing") or {},
+        "payment_method": o.get("payment_method"),
         "payment_method_title": o.get("payment_method_title"),
         "line_items": o.get("line_items") or [],
     }
