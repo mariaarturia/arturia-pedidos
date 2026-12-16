@@ -1,0 +1,95 @@
+"""Gmail API propia (la del conector de Claude no sirve desde Render)."""
+import base64
+from email.message import EmailMessage
+from email.utils import parseaddr
+
+from google.oauth2.credentials import Credentials
+from googleapiclient.discovery import build
+
+from .config import Config
+
+SCOPES = ["https://www.googleapis.com/auth/gmail.modify"]
+
+
+class Gmail:
+    def __init__(self):
+        cid, secret, refresh = Config.google()
+        cred = Credentials(None, refresh_token=refresh, client_id=cid, client_secret=secret,
+                           token_uri="https://oauth2.googleapis.com/token", scopes=SCOPES)
+        self.api = build("gmail", "v1", credentials=cred, cache_discovery=False)
+        self._etiquetas = None
+
+    # ---- etiquetas
+    def etiquetas(self) -> dict:
+        if self._etiquetas is None:
+            r = self.api.users().labels().list(userId="me").execute()
+            self._etiquetas = {l["name"]: l["id"] for l in r.get("labels", [])}
+        return self._etiquetas
+
+    def id_etiqueta(self, nombre: str, crear=False):
+        e = self.etiquetas()
+        if nombre in e:
+            return e[nombre]
+        if not crear:
+            return None
+        r = self.api.users().labels().create(userId="me", body={"name": nombre}).execute()
+        self._etiquetas[nombre] = r["id"]
+        return r["id"]
+
+    def poner_etiqueta(self, thread_id, nombre, crear=False):
+        i = self.id_etiqueta(nombre, crear)
+        if i:
+            self.api.users().threads().modify(userId="me", id=thread_id,
+                                              body={"addLabelIds": [i]}).execute()
+
+    # ---- lectura
+    def buscar(self, consulta, max_resultados=50):
+        r = self.api.users().threads().list(userId="me", q=consulta, maxResults=max_resultados).execute()
+        return [t["id"] for t in r.get("threads", [])]
+
+    def hilo(self, thread_id) -> dict:
+        t = self.api.users().threads().get(userId="me", id=thread_id, format="full").execute()
+        return {"id": t["id"], "mensajes": [self._mensaje(m) for m in t.get("messages", [])]}
+
+    def _mensaje(self, m) -> dict:
+        h = {x["name"].lower(): x["value"] for x in m["payload"].get("headers", [])}
+        textos, adjuntos = [], []
+        self._recorrer(m["id"], m["payload"], textos, adjuntos)
+        return {"id": m["id"], "etiquetas": m.get("labelIds", []), "asunto": h.get("subject", ""),
+                "de": parseaddr(h.get("from", ""))[1].lower(), "para": h.get("to", ""),
+                "fecha_ms": int(m.get("internalDate", 0)), "texto": "\n".join(textos),
+                "adjuntos": adjuntos}
+
+    def _recorrer(self, msg_id, parte, textos, adjuntos):
+        mime = parte.get("mimeType", "")
+        cuerpo = parte.get("body", {})
+        if parte.get("filename") and (cuerpo.get("attachmentId") or cuerpo.get("data")):
+            if mime.startswith("image/") or mime == "application/pdf":
+                adjuntos.append({"mensaje": msg_id, "nombre": parte["filename"], "mime": mime,
+                                 "attachment_id": cuerpo.get("attachmentId"), "data": cuerpo.get("data")})
+        elif mime in ("text/plain", "text/html") and cuerpo.get("data"):
+            txt = base64.urlsafe_b64decode(cuerpo["data"]).decode("utf-8", "ignore")
+            if mime == "text/html":
+                import re
+                txt = re.sub(r"<[^>]+>", " ", txt)
+            textos.append(txt)
+        for sub in parte.get("parts", []) or []:
+            self._recorrer(msg_id, sub, textos, adjuntos)
+
+    def bajar_adjunto(self, adj) -> bytes:
+        if adj.get("data"):
+            return base64.urlsafe_b64decode(adj["data"])
+        r = self.api.users().messages().attachments().get(
+            userId="me", messageId=adj["mensaje"], id=adj["attachment_id"]).execute()
+        return base64.urlsafe_b64decode(r["data"])
+
+    # ---- escritura (solo en modo live)
+    def enviar(self, para, asunto, cuerpo, cc=None, thread_id=None):
+        m = EmailMessage()
+        m["To"], m["Subject"] = para, asunto
+        if cc:
+            m["Cc"] = cc
+        m.set_content(cuerpo)
+        body = {"raw": base64.urlsafe_b64encode(m.as_bytes()).decode()}
+        # Va como correo NUEVO al cliente; no se pega al hilo interno (ese hilo es gerencia -> cotizaciones).
+        return self.api.users().messages().send(userId="me", body=body).execute()
