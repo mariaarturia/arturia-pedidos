@@ -106,10 +106,19 @@ def procesar_hilo(gmail, thread_id: str):
 
 
 def ciclo(gmail):
-    q = f"from:{Config.CORREO_PEDIDOS} newer_than:{Config.DIAS_ATRAS}d (subject:\"Número de pedido\" OR subject:\"Nuevo pedido\")"
+    # Se excluyen de entrada los hilos que las personas ya movieron: menos lecturas a Gmail.
+    q = (f"from:{Config.CORREO_PEDIDOS} newer_than:{Config.DIAS_ATRAS}d "
+         "(subject:\"Número de pedido\" OR subject:\"Nuevo pedido\") "
+         "-label:pago -label:revisa-sandra -label:productos-despachados")
     for tid in gmail.buscar(q, 100):
+        if tid in _vistos:
+            continue
         try:
             procesar_hilo(gmail, tid)
         except Exception as e:  # un pedido con error no debe frenar a los demás
+            if "rateLimitExceeded" in repr(e) or "HttpError 429" in repr(e):
+                log.warning("Gmail pidió bajar el ritmo: se espera 1 minuto y se reintenta en el próximo ciclo")
+                time.sleep(60)
+                return
             _registrar({"hilo": tid, "accion": "error", "razon": repr(e)})
-            time.sleep(1)
+        time.sleep(0.5)  # ritmo suave para no pasar el límite de consultas por minuto
