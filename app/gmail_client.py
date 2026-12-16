@@ -42,6 +42,13 @@ class Gmail:
             self.api.users().threads().modify(userId="me", id=thread_id,
                                               body={"addLabelIds": [i]}).execute()
 
+    def pasar_a(self, thread_id, destino, desde):
+        """Cambia un hilo de una etiqueta que ya existe a otra que ya existe (no crea nada)."""
+        a, q = self.id_etiqueta(destino), self.id_etiqueta(desde)
+        body = {"addLabelIds": [a] if a else [], "removeLabelIds": [q] if q else []}
+        if body["addLabelIds"] or body["removeLabelIds"]:
+            self.api.users().threads().modify(userId="me", id=thread_id, body=body).execute()
+
     # ---- lectura
     def buscar(self, consulta, max_resultados=50):
         r = self.api.users().threads().list(userId="me", q=consulta, maxResults=max_resultados).execute()
