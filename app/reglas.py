@@ -123,7 +123,7 @@ def texto_faltante(faltantes) -> str:
 
 @dataclass
 class Decision:
-    accion: str          # ignorar | confirmar | pedir_datos | pedir_comprobante | revision_humana
+    accion: str          # ignorar | confirmar | revision_humana | pedir_datos | pedir_comprobante | pedir_ciudad | pedir_legible | pedir_aclaracion
     razon: str
     faltantes: list = field(default_factory=list)
 
@@ -138,7 +138,7 @@ def decidir(pedido: dict, woo: dict | None, comprobante: dict | None,
     ciudad = envio.get("city") or pedido.get("ciudad")
     depto = envio.get("state") or pedido.get("departamento") or ""
     if not ciudad:
-        return Decision("revision_humana", "no se pudo determinar la ciudad de envío")
+        return Decision("pedir_ciudad", "no se pudo determinar la ciudad de envío")
     if es_zona_local(ciudad, depto):
         return Decision("ignorar", f"destino en zona local ({ciudad})")
 
@@ -151,7 +151,7 @@ def decidir(pedido: dict, woo: dict | None, comprobante: dict | None,
     if tipo in ("tarjeta", "addi"):
         return Decision("confirmar", f"pago con {tipo}")
     if tipo != "transferencia":
-        return Decision("revision_humana", f"medio de pago no reconocido ({tipo or 'sin dato'})")
+        return Decision("pedir_comprobante", f"medio de pago no reconocido ({tipo or 'sin dato'})")
 
     if not tiene_adjuntos:
         return Decision("pedir_comprobante", "transferencia sin comprobante adjunto en el correo")
@@ -164,4 +164,10 @@ def decidir(pedido: dict, woo: dict | None, comprobante: dict | None,
         return Decision("confirmar", "comprobante completo y coincide con el pedido")
     if r.estado == "incompleto":
         return Decision("pedir_datos", "comprobante incompleto", r.faltantes)
-    return Decision("revision_humana", "; ".join(r.motivos) or "comprobante dudoso")
+    if r.estado == "dudoso":
+        return Decision("pedir_legible", "; ".join(r.motivos))
+    return Decision("pedir_aclaracion", "; ".join(r.motivos))
+
+
+# Acciones que escriben al cliente (el resto no le escribe)
+ACCIONES_CLIENTE = {"confirmar", "pedir_datos", "pedir_comprobante", "pedir_ciudad", "pedir_legible", "pedir_aclaracion"}
