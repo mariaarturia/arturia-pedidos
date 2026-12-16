@@ -12,7 +12,7 @@ class Config:
     # shadow = solo registra lo que haría. live = escribe a clientes y mueve etiquetas.
     MODO = os.environ.get("MODO", "shadow").lower()
     # En modo sombra, pone etiquetas "SOMBRA/..." para ver qué decidió. No toca ENVIOS ni PAGO.
-    ETIQUETAS_SOMBRA = os.environ.get("ETIQUETAS_SOMBRA", "true").lower() == "true"
+    ETIQUETAS_SOMBRA = os.environ.get("ETIQUETAS_SOMBRA", "false").lower() == "true"
     CADA_SEGUNDOS = int(os.environ.get("CADA_SEGUNDOS", "300"))
     DIAS_ATRAS = int(os.environ.get("DIAS_ATRAS", "2"))
 
