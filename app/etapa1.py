@@ -1,4 +1,4 @@
-"""Etapa 1: pedidos nuevos en ENVIOS -> confirmar / pedir datos / pedir comprobante / dejar para revisión humana.
+"""Etapa 1: gestiona cada pedido nuevo hasta poder confirmarlo: pide al cliente lo que falte, lee su respuesta y repite.
 
 Modo sombra (MODO=shadow): NO envía correos ni mueve etiquetas de flujo. Solo registra qué haría
 en decisiones.jsonl y (opcional) marca el hilo con una etiqueta SOMBRA/... para que lo veas en Gmail.
@@ -15,7 +15,9 @@ from .reglas import TZ
 
 log = logging.getLogger("etapa1")
 RUTA_LOG = "decisiones.jsonl"
-_vistos = set()  # hilos ya evaluados en esta ejecución (solo para no repetir lecturas)
+_vistos = {}   # hilo -> versión (historyId) ya evaluada en esta ejecución: no se relee si no cambió
+_errores = {}  # hilo -> intentos fallidos (a los 3 se deja de insistir)
+MAX_PEDIDOS_AL_CLIENTE = 3  # cuántas veces el sistema le pide algo al mismo cliente antes de dejarlo a una persona
 RE_NUMERO = re.compile(r"(?:n[uú]mero de pedido|nuevo pedido)\s*:?\s*#?\s*(\d{4,8})", re.I)
 
 
@@ -31,39 +33,57 @@ def _registrar(reg: dict):
     log.info("%s", reg)
 
 
-def ya_procesado(gmail, hilo) -> bool:
-    """Un hilo ya tuvo respuesta nuestra al cliente, o ya fue movido por humanos."""
+def clasificar(hilo):
+    """Separa los mensajes del hilo: (enviados por el sistema, ¿hubo envío manual?, mensajes del cliente)."""
+    interno = Config.DOMINIO_INTERNO
+    bot, humano, cliente = [], False, []
+    for m in hilo["mensajes"][1:]:
+        enviado = "SENT" in m["etiquetas"]
+        if enviado and interno not in m["para"].lower():
+            if m.get("bot"):
+                bot.append(m)
+            else:
+                humano = True
+        elif not enviado and interno not in m["de"]:
+            cliente.append(m)
+    return bot, humano, cliente
+
+
+def debe_evaluar(gmail, hilo) -> bool:
+    """Primera vez, o el cliente acaba de responder. Si ya se confirmó, una persona intervino o se espera al cliente: no."""
+    bot, humano, cliente = clasificar(hilo)
+    if humano or any(m["bot"] == "confirmar" for m in bot):
+        return False
     e = gmail.etiquetas()
     ids_humanos = {e.get("PAGO"), e.get("REVISA SANDRA"), e.get("PRODUCTOS DESPACHADOS")}
-    for m in hilo["mensajes"]:
-        if "SENT" in m["etiquetas"] and Config.DOMINIO_INTERNO not in m["para"].lower():
-            return True
-        if ids_humanos & set(m["etiquetas"]):
-            return True
-    return False
+    if any(ids_humanos & set(m["etiquetas"]) for m in hilo["mensajes"]):
+        return False
+    if not bot and not cliente:
+        return True                      # pedido nuevo
+    return bool(cliente) and hilo["mensajes"][-1] is cliente[-1]   # el cliente respondió y falta atenderlo
 
 
 def procesar_hilo(gmail, thread_id: str):
-    if thread_id in _vistos:  # ya evaluado en esta ejecución: no se vuelve a leer ni a analizar con Claude
-        return
     hilo = gmail.hilo(thread_id)
     primero = hilo["mensajes"][0]
     numero = numero_de_pedido(primero["asunto"])
-    if primero["de"] != Config.CORREO_PEDIDOS or not numero or ya_procesado(gmail, hilo):
-        _vistos.add(thread_id)
+    if primero["de"] != Config.CORREO_PEDIDOS or not numero or not debe_evaluar(gmail, hilo):
         return
+    bot, _, cliente = clasificar(hilo)
 
     texto = primero["texto"]
+    if cliente:
+        texto += "\n\nRESPUESTA DEL CLIENTE:\n" + "\n\n".join(m["texto"][:3000] for m in cliente[-2:])
     pedido = lectura.extraer_pedido(texto)
     pedido["numero"] = numero
     wc = woo.obtener_pedido(numero)
     fecha = datetime.fromtimestamp(primero["fecha_ms"] / 1000, tz=timezone.utc).astimezone(TZ).date()
 
     comprobante = None
-    adj = primero["adjuntos"]
+    # comprobantes: primero los de las respuestas del cliente (los más recientes), luego los del pedido
+    adj = [a for m in reversed(cliente) for a in m["adjuntos"]] + primero["adjuntos"]
     if reglas.norm(pedido.get("tipo_pago")) == "transferencia" and adj:
-        # el comprobante suele ser la imagen más grande; se prueban hasta 3
-        for a in adj[:3]:
+        for a in adj[:3]:  # el comprobante suele ser la imagen más grande; se prueban hasta 3
             comprobante = lectura.leer_comprobante(gmail.bajar_adjunto(a), a["mime"])
             if comprobante.get("legible") and comprobante.get("valor"):
                 break
@@ -71,68 +91,71 @@ def procesar_hilo(gmail, thread_id: str):
     d = reglas.decidir(pedido, wc, comprobante, bool(adj), fecha)
     reg = {"hilo": thread_id, "pedido": numero, "cliente": pedido.get("nombre_cliente"),
            "ciudad": pedido.get("ciudad"), "estado_woo": (wc or {}).get("status"),
-           "accion": d.accion, "razon": d.razon, "faltantes": d.faltantes, "modo": Config.MODO}
+           "accion": d.accion, "razon": d.razon, "faltantes": d.faltantes, "modo": Config.MODO,
+           "respuestas_previas": len(bot)}
 
     if Config.MODO != "live":
         _registrar(reg)
         if Config.ETIQUETAS_SOMBRA:
             gmail.poner_etiqueta(thread_id, f"SOMBRA/{d.accion}", crear=True)
-        _vistos.add(thread_id)
         return
 
     if d.accion == "ignorar" and reglas.norm((wc or {}).get("status")) == "cancelled":
         # pedido cancelado: pasa de ENVIOS a PEDIDOS PAGINA (etiquetas que ya existen)
         gmail.pasar_a(thread_id, "PEDIDOS PAGINA", "ENVIOS")
-        _vistos.add(thread_id)
         _registrar(reg)
         return
 
     email = pedido.get("email_cliente")
-    if d.accion == "pedir_comprobante":
+    if d.accion == "pedir_comprobante" and not cliente:
         # antes de pedirlo, se revisa que el soporte no haya llegado en otro correo (para no duplicar)
         q = f'has:attachment newer_than:{Config.DIAS_ATRAS + 2}d ("{numero}"' + (f' OR "{email}")' if email else ")")
         if [t for t in gmail.buscar(q, 10) if t != thread_id]:
-            reg["accion"], reg["razon"] = "revision_humana", "sin comprobante en este correo, pero hay otro correo con adjunto del pedido o cliente"
-            d = reglas.Decision("revision_humana", reg["razon"])
-    if d.accion in ("confirmar", "pedir_datos", "pedir_comprobante") and not email:
-        reg["accion"], reg["razon"] = "revision_humana", "no se encontró el correo del cliente"
-        d = reglas.Decision("revision_humana", reg["razon"])
+            d = reglas.Decision("revision_humana", "sin comprobante en este correo, pero hay otro correo con adjunto del pedido o cliente")
+    if d.accion in reglas.ACCIONES_CLIENTE and not email:
+        d = reglas.Decision("revision_humana", "no se encontró el correo del cliente")
+    if d.accion in reglas.ACCIONES_CLIENTE and d.accion != "confirmar" and len(bot) >= MAX_PEDIDOS_AL_CLIENTE:
+        d = reglas.Decision("revision_humana", f"ya se le pidió información {len(bot)} veces al cliente")
+    reg["accion"], reg["razon"] = d.accion, d.razon
 
-    ultimo = hilo["mensajes"][-1]
-    asunto_hilo = primero["asunto"] if primero["asunto"].lower().startswith("re:") else "Re: " + primero["asunto"]
-
-    if d.accion in ("confirmar", "pedir_datos", "pedir_comprobante"):
+    if d.accion in reglas.ACCIONES_CLIENTE:
+        nombre = pedido.get("nombre_cliente")
         if d.accion == "confirmar":
-            _, cuerpo = mensajes.confirmar_pedido(pedido.get("nombre_cliente"), numero)
-        elif d.accion == "pedir_comprobante":
-            _, cuerpo = mensajes.pedir_comprobante(pedido.get("nombre_cliente"), numero)
+            _, cuerpo = mensajes.confirmar_pedido(nombre, numero)
+        elif d.accion == "pedir_datos":
+            _, cuerpo = mensajes.pedir_datos(nombre, numero, d.faltantes)
         else:
-            _, cuerpo = mensajes.pedir_datos(pedido.get("nombre_cliente"), numero, d.faltantes)
-        # Una vez enviado, la respuesta queda en el hilo (SENT a un correo externo) y ya_procesado()
-        # lo salta en los ciclos siguientes: no se reenvía.
-        gmail.enviar(email, asunto_hilo, cuerpo, thread_id=thread_id, responde_a=ultimo)
+            _, cuerpo = getattr(mensajes, d.accion)(nombre, numero)
+        ultimo = hilo["mensajes"][-1]
+        asunto_hilo = primero["asunto"] if primero["asunto"].lower().startswith("re:") else "Re: " + primero["asunto"]
+        # La respuesta queda en el mismo hilo, dirigida solo al cliente y marcada como del sistema.
+        gmail.enviar(email, asunto_hilo, cuerpo, thread_id=thread_id, responde_a=ultimo, marca=d.accion)
         gmail.poner_etiqueta(thread_id, "ENVIOS")
     elif d.accion == "revision_humana":
         # solo la etiqueta ENVIOS (ya existe): sin respuesta del sistema, una persona lo atiende
         gmail.poner_etiqueta(thread_id, "ENVIOS")
-    _vistos.add(thread_id)
     _registrar(reg)
 
 
 def ciclo(gmail):
-    # Se excluyen de entrada los hilos que las personas ya movieron: menos lecturas a Gmail.
-    q = (f"from:{Config.CORREO_PEDIDOS} newer_than:{Config.DIAS_ATRAS}d "
-         "(subject:\"Número de pedido\" OR subject:\"Nuevo pedido\") "
-         "-label:pago -label:revisa-sandra -label:productos-despachados")
-    for tid in gmail.buscar(q, 100):
-        if tid in _vistos:
+    # 1) pedidos nuevos; 2) hilos en ENVIOS donde el cliente respondió. Se excluyen los que las personas ya movieron.
+    ya_movidos = "-label:pago -label:revisa-sandra -label:productos-despachados"
+    hilos = gmail.buscar_versiones(
+        f"from:{Config.CORREO_PEDIDOS} newer_than:{Config.DIAS_ATRAS}d "
+        f"(subject:\"Número de pedido\" OR subject:\"Nuevo pedido\") {ya_movidos}")
+    hilos.update(gmail.buscar_versiones(
+        f"label:envios newer_than:{Config.DIAS_ATRAS + 3}d -from:{Config.DOMINIO_INTERNO} {ya_movidos}"))
+    for tid, version in hilos.items():
+        if _vistos.get(tid) == version or _errores.get(tid, 0) >= 3:
             continue
         try:
             procesar_hilo(gmail, tid)
+            _vistos[tid] = version
         except Exception as e:  # un pedido con error no debe frenar a los demás
             if "rateLimitExceeded" in repr(e) or "HttpError 429" in repr(e):
                 log.warning("Gmail pidió bajar el ritmo: se espera 1 minuto y se reintenta en el próximo ciclo")
                 time.sleep(60)
                 return
+            _errores[tid] = _errores.get(tid, 0) + 1
             _registrar({"hilo": tid, "accion": "error", "razon": repr(e)})
-        time.sleep(0.5)  # ritmo suave para no pasar el límite de consultas por minuto
+        time.sleep(0.3)  # ritmo suave para no pasar el límite de consultas por minuto
