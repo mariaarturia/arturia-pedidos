@@ -143,6 +143,11 @@ def decidir(pedido: dict, woo: dict | None, comprobante: dict | None,
         return Decision("ignorar", f"destino en zona local ({ciudad})")
 
     tipo = norm(pedido.get("tipo_pago"))
+    # WooCommerce manda sobre lo que se interprete del correo: Addi se reconoce por estado o método de pago
+    wc = woo or {}
+    medio_woo = norm(f"{wc.get('payment_method') or ''} {wc.get('payment_method_title') or ''}")
+    if "addi" in norm(wc.get("status")) or "addi" in medio_woo:
+        tipo = "addi"
     if tipo in ("tarjeta", "addi"):
         return Decision("confirmar", f"pago con {tipo}")
     if tipo != "transferencia":
