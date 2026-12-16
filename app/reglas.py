@@ -123,7 +123,7 @@ def texto_faltante(faltantes) -> str:
 
 @dataclass
 class Decision:
-    accion: str          # ignorar | confirmar | pedir_datos | revision_humana
+    accion: str          # ignorar | confirmar | pedir_datos | pedir_comprobante | revision_humana
     razon: str
     faltantes: list = field(default_factory=list)
 
@@ -154,7 +154,7 @@ def decidir(pedido: dict, woo: dict | None, comprobante: dict | None,
         return Decision("revision_humana", f"medio de pago no reconocido ({tipo or 'sin dato'})")
 
     if not tiene_adjuntos:
-        return Decision("revision_humana", "transferencia sin comprobante adjunto en el correo")
+        return Decision("pedir_comprobante", "transferencia sin comprobante adjunto en el correo")
     total = (woo or {}).get("total") or pedido.get("total")
     if total is None:
         return Decision("revision_humana", "no se pudo determinar el total del pedido")
