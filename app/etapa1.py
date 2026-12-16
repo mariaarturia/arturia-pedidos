@@ -1,4 +1,4 @@
-"""Etapa 1: pedidos nuevos en ENVIOS -> confirmar / pedir datos / dejar para revisión humana.
+"""Etapa 1: pedidos nuevos en ENVIOS -> confirmar / pedir datos / pedir comprobante / dejar para revisión humana.
 
 Modo sombra (MODO=shadow): NO envía correos ni mueve etiquetas de flujo. Solo registra qué haría
 en decisiones.jsonl y (opcional) marca el hilo con una etiqueta SOMBRA/... para que lo veas en Gmail.
@@ -81,16 +81,24 @@ def procesar_hilo(gmail, thread_id: str):
         return
 
     email = pedido.get("email_cliente")
-    if d.accion in ("confirmar", "pedir_datos") and not email:
+    if d.accion == "pedir_comprobante":
+        # antes de pedirlo, se revisa que el soporte no haya llegado en otro correo (para no duplicar)
+        q = f'has:attachment newer_than:{Config.DIAS_ATRAS + 2}d ("{numero}"' + (f' OR "{email}")' if email else ")")
+        if [t for t in gmail.buscar(q, 10) if t != thread_id]:
+            reg["accion"], reg["razon"] = "revision_humana", "sin comprobante en este correo, pero hay otro correo con adjunto del pedido o cliente"
+            d = reglas.Decision("revision_humana", reg["razon"])
+    if d.accion in ("confirmar", "pedir_datos", "pedir_comprobante") and not email:
         reg["accion"], reg["razon"] = "revision_humana", "no se encontró el correo del cliente"
         d = reglas.Decision("revision_humana", reg["razon"])
 
     ultimo = hilo["mensajes"][-1]
     asunto_hilo = primero["asunto"] if primero["asunto"].lower().startswith("re:") else "Re: " + primero["asunto"]
 
-    if d.accion in ("confirmar", "pedir_datos"):
+    if d.accion in ("confirmar", "pedir_datos", "pedir_comprobante"):
         if d.accion == "confirmar":
             _, cuerpo = mensajes.confirmar_pedido(pedido.get("nombre_cliente"), numero)
+        elif d.accion == "pedir_comprobante":
+            _, cuerpo = mensajes.pedir_comprobante(pedido.get("nombre_cliente"), numero)
         else:
             _, cuerpo = mensajes.pedir_datos(pedido.get("nombre_cliente"), numero, d.faltantes)
         # Una vez enviado, la respuesta queda en el hilo (SENT a un correo externo) y ya_procesado()
@@ -98,7 +106,7 @@ def procesar_hilo(gmail, thread_id: str):
         gmail.enviar(email, asunto_hilo, cuerpo, thread_id=thread_id, responde_a=ultimo)
         gmail.poner_etiqueta(thread_id, "ENVIOS")
     elif d.accion == "revision_humana":
-        # solo etiquetas que ya existen: queda en ENVIOS, sin respuesta del sistema, para que una persona lo atienda
+        # solo la etiqueta ENVIOS (ya existe): sin respuesta del sistema, una persona lo atiende
         gmail.poner_etiqueta(thread_id, "ENVIOS")
     _vistos.add(thread_id)
     _registrar(reg)
