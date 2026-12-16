@@ -80,6 +80,13 @@ def procesar_hilo(gmail, thread_id: str):
         _vistos.add(thread_id)
         return
 
+    if d.accion == "ignorar" and reglas.norm((wc or {}).get("status")) == "cancelled":
+        # pedido cancelado: pasa de ENVIOS a PEDIDOS PAGINA (etiquetas que ya existen)
+        gmail.pasar_a(thread_id, "PEDIDOS PAGINA", "ENVIOS")
+        _vistos.add(thread_id)
+        _registrar(reg)
+        return
+
     email = pedido.get("email_cliente")
     if d.accion == "pedir_comprobante":
         # antes de pedirlo, se revisa que el soporte no haya llegado en otro correo (para no duplicar)
