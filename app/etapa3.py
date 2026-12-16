@@ -1,0 +1,146 @@
+"""Etapa 3: pedidos que una persona dejó en REVISA SANDRA (pago validado y guía creada en Effi).
+
+Valida la guía contra WooCommerce, imprime etiqueta y pedido, y cierra: correo a despachos y etiqueta
+PRODUCTOS DESPACHADOS. Si algo no coincide no envía nada y deja el hilo en INCONSISTENCIAS ENVIOS.
+
+ETAPA3=shadow (por defecto): valida y registra lo que haría, sin imprimir ni escribir.
+"""
+import logging
+import re
+import time
+from datetime import datetime, timezone
+
+from . import effi, impresion, reglas, woo
+from .config import Config
+from .etapa1 import _registrar, numero_de_pedido
+from .reglas import TZ, norm
+
+log = logging.getLogger("etapa3")
+_hechos = {}    # hilo -> versión ya evaluada
+_errores = {}
+_cache_guias = {"t": 0, "datos": []}
+
+
+def _tokens(nombre):
+    return {t for t in norm(nombre).split() if len(t) > 2}
+
+
+def validar(wc, guia, numero) -> list:
+    """Lista de problemas; vacía si todo coincide."""
+    problemas = []
+    if not wc:
+        return [f"el pedido {numero} no existe en WooCommerce"]
+    if reglas.pedido_no_procesable(wc.get("status")):
+        problemas.append(f"el pedido está {wc.get('status')} en WooCommerce")
+    if not guia.get("numero_guia"):
+        problemas.append("la guía de Effi no tiene número de guía")
+    envio, fact = wc.get("shipping") or {}, wc.get("billing") or {}
+    nombres = [f"{x.get('first_name', '')} {x.get('last_name', '')}" for x in (envio, fact)]
+    dest = _tokens(guia.get("destinatario"))
+    if not dest or not any(len(dest & _tokens(n)) >= min(2, len(_tokens(n))) and _tokens(n) for n in nombres):
+        problemas.append(f"el destinatario de la guía ({guia.get('destinatario')}) no coincide con el cliente del pedido")
+    correo = (fact.get("email") or "").lower()
+    if not correo or correo not in guia.get("correos", []):
+        problemas.append("el correo del cliente no aparece en la guía")
+    return problemas
+
+
+def _guias():
+    if time.time() - _cache_guias["t"] > 120:  # una sola consulta a Effi cada 2 minutos para todos los pedidos
+        _cache_guias["datos"], _cache_guias["t"] = effi.guias_recientes(10), time.time()
+    return _cache_guias["datos"]
+
+
+def evaluar(gmail, hilo, thread_id):
+    primero = hilo["mensajes"][0]
+    numero = numero_de_pedido(primero["asunto"])
+    wc = woo.obtener_pedido(numero)
+    reg = {"etapa": 3, "hilo": thread_id, "pedido": numero, "modo": Config.ETAPA3}
+    if not Config.EFFI_KEY:
+        reg.update(accion="sin_configurar", razon="falta EFFI_KEY en Render")
+        _registrar(reg)
+        return None
+    nombre = ""
+    if wc:
+        e = wc.get("shipping") or {}
+        nombre = f"{e.get('first_name', '')} {e.get('last_name', '')}".strip()
+    candidatas = effi.buscar_guia(_guias(), numero, nombre)
+    if len(candidatas) != 1:
+        reg.update(accion="inconsistencia", razon=f"se encontraron {len(candidatas)} guías en Effi para el pedido {numero}")
+        return reg, None, wc, None
+    guia = effi.resumen_guia(candidatas[0])
+    problemas = validar(wc, guia, numero)
+    reg.update(guia=guia.get("numero_guia"), transportadora=guia.get("transportadora"), problemas=problemas)
+    reg["accion"] = "inconsistencia" if problemas else "cerrar"
+    reg["razon"] = "; ".join(problemas) if problemas else "todo coincide"
+    if not problemas and not guia.get("numero_guia"):
+        reg["campos_effi"] = sorted({r for r, _ in effi._planos(candidatas[0])})[:60]  # para mapear los campos reales
+    return reg, guia, wc, numero
+
+
+def procesar(gmail, thread_id):
+    hilo = gmail.hilo(thread_id)
+    primero = hilo["mensajes"][0]
+    if primero["de"] != Config.CORREO_PEDIDOS or not numero_de_pedido(primero["asunto"]):
+        return
+    if any(m.get("bot") == "cierre" for m in hilo["mensajes"]):
+        return
+    r = evaluar(gmail, hilo, thread_id)
+    if not r:
+        return
+    reg, guia, wc, numero = r
+    if Config.ETAPA3 != "live":
+        _registrar(reg)
+        return
+
+    if reg["accion"] == "inconsistencia":
+        gmail.pasar_a(thread_id, "INCONSISTENCIAS ENVIOS", "REVISA SANDRA")
+        _registrar(reg)
+        return
+
+    # --- todo coincide: imprimir, cerrar
+    if "imprimir" in Config.ETAPA3_PASOS:
+        if not (Config.PRINTNODE_KEY and Config.PRINTER_ETIQUETA and Config.PRINTER_PEDIDO):
+            reg.update(accion="sin_configurar", razon="falta PRINTNODE_KEY o las impresoras")
+            _registrar(reg)
+            return
+        impresion.imprimir(impresion.pdf_etiqueta(guia, wc, numero), Config.PRINTER_ETIQUETA, f"Etiqueta {numero}")
+        impresion.imprimir(impresion.pdf_pedido(wc, numero, guia), Config.PRINTER_PEDIDO, f"Pedido {numero}")
+        reg["impreso"] = True
+    if "cierre" in Config.ETAPA3_PASOS:
+        asunto = f"Despacho pedido #{numero}"
+        cuerpo = (f"Pedido: #{numero}\nTransportadora: {guia.get('transportadora') or ''}\n"
+                  f"Cliente: {guia.get('destinatario') or ''}\nGuía: {guia.get('numero_guia')}\n\nImportaciones Arturia")
+        gmail.enviar(Config.CORREO_DESPACHOS, asunto, cuerpo, thread_id=thread_id,
+                     responde_a=hilo["mensajes"][-1], marca="cierre")
+        gmail.pasar_a(thread_id, "PRODUCTOS DESPACHADOS", "REVISA SANDRA")
+        reg["cerrado"] = True
+    _registrar(reg)
+
+
+def ciclo3(gmail):
+    if Config.ETAPA3 == "off":
+        return
+    id_rs = gmail.etiquetas().get("REVISA SANDRA")
+    if not id_rs:
+        return
+    # ojo: REVISA SANDRA tiene subcarpetas (PENDIENTES SANDRA...) que son otros trabajos: se exige la etiqueta exacta
+    hilos = gmail.buscar_versiones(f'label:"revisa sandra" from:{Config.CORREO_PEDIDOS} newer_than:{Config.DIAS_ATRAS + 5}d '
+                                   "-label:productos-despachados -label:inconsistencias-envios")
+    for tid, version in hilos.items():
+        if _hechos.get(tid) == version or _errores.get(tid, 0) >= 3:
+            continue
+        try:
+            hilo_ids = gmail.api.users().threads().get(userId="me", id=tid, format="minimal").execute()
+            if not any(id_rs in m.get("labelIds", []) for m in hilo_ids.get("messages", [])):
+                _hechos[tid] = version
+                continue
+            procesar(gmail, tid)
+            _hechos[tid] = version
+        except Exception as e:
+            if "rateLimitExceeded" in repr(e) or "HttpError 429" in repr(e):
+                time.sleep(60)
+                return
+            _errores[tid] = _errores.get(tid, 0) + 1
+            _registrar({"etapa": 3, "hilo": tid, "accion": "error", "razon": repr(e)})
+        time.sleep(0.3)
