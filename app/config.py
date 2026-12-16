@@ -13,7 +13,7 @@ class Config:
     MODO = os.environ.get("MODO", "shadow").lower()
     # En modo sombra, pone etiquetas "SOMBRA/..." para ver qué decidió. No toca ENVIOS ni PAGO.
     ETIQUETAS_SOMBRA = os.environ.get("ETIQUETAS_SOMBRA", "false").lower() == "true"
-    CADA_SEGUNDOS = int(os.environ.get("CADA_SEGUNDOS", "300"))
+    CADA_SEGUNDOS = int(os.environ.get("CADA_SEGUNDOS", "60"))
     DIAS_ATRAS = int(os.environ.get("DIAS_ATRAS", "2"))
 
     MI_CORREO = os.environ.get("MI_CORREO", "cotizaciones@importacionesarturia.com").lower()
