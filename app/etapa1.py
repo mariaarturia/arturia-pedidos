@@ -75,7 +75,9 @@ def procesar_hilo(gmail, thread_id: str):
         # regla: nunca dos hilos del mismo pedido. Si ya existe uno más antiguo, este no se toca ni se le escribe al cliente.
         otros = gmail.buscar(f'from:{Config.CORREO_PEDIDOS} newer_than:{Config.DIAS_ATRAS + 5}d "{numero}" '
                              '(subject:"Número de pedido" OR subject:"Nuevo pedido")', 10)
-        if any(x < thread_id for x in otros if x != thread_id):
+        # solo cuenta si el otro hilo es exactamente el mismo pedido (mismo número en su asunto), no por ser el mismo cliente
+        iguales = [x for x in otros if x < thread_id and numero_de_pedido(gmail.hilo(x)["mensajes"][0]["asunto"]) == numero]
+        if iguales:
             _registrar({"hilo": thread_id, "pedido": numero, "accion": "duplicado", "modo": Config.MODO,
                         "razon": "ya hay otro hilo más antiguo del mismo pedido; en modo live pasa a PEDIDOS PAGINA"})
             if Config.MODO == "live":
