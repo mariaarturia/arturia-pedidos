@@ -1,4 +1,5 @@
 import logging
+import os
 import time
 
 from .config import Config
@@ -17,10 +18,11 @@ def main():
             ciclo3(gmail)
         except Exception:
             logging.exception("fallo en la etapa 3")
-        try:
-            ciclo(gmail)
-        except Exception:
-            logging.exception("fallo en el ciclo")
+        if os.environ.get("ETAPA1", "off").lower() != "off":  # la etapa 1 (recibir y pasar a ENVIOS) está apagada
+            try:
+                ciclo(gmail)
+            except Exception:
+                logging.exception("fallo en el ciclo")
         time.sleep(Config.CADA_SEGUNDOS)
 
 
