@@ -103,6 +103,55 @@ def _guias():
     return _cache_guias["datos"]
 
 
+TOLERANCIA_PAGO = 2000  # pesos: diferencias de hasta $2.000 entre pagos y pedido se aceptan
+_cache_comprobantes = {}  # (mensaje, adjunto) -> lectura, para no leer dos veces el mismo comprobante
+
+
+def comparar_pagos(suma, total, tol=TOLERANCIA_PAGO):
+    """None si coincide (dentro de la tolerancia); texto del problema si no."""
+    if suma is None or not suma:
+        return "no se encontró ningún comprobante de pago legible en el hilo"
+    dif = abs(float(suma) - float(total))
+    if dif > tol:
+        return f"los pagos suman {suma:,.0f} y el pedido es {total:,.0f} (diferencia {dif:,.0f}, más de {tol:,})"
+    return None
+
+
+def validar_pagos(gmail, hilo, wc, reg):
+    """Lista de problemas de pago. Transferencia/consignación: la suma de los comprobantes del hilo debe
+    igualar el total del pedido (tolerancia $2.000). Tarjeta/Wompi/Addi: lo aprueba la pasarela, se anota."""
+    medio = norm(f"{wc.get('payment_method') or ''} {wc.get('payment_method_title') or ''}")
+    total = float(wc.get("total") or 0)
+    reg["medio_pago"] = (wc.get("payment_method_title") or wc.get("payment_method") or "")[:40]
+    if any(x in medio for x in ("wompi", "addi", "tarjeta", "card", "credito", "debito", "pse")) and "transfer" not in medio:
+        reg["pago"] = "pasarela: no se compara contra comprobantes"
+        return []
+    vistos, suma, leidos = set(), 0.0, 0
+    for m in hilo["mensajes"]:
+        if m.get("bot") or m["de"] == Config.CORREO_PEDIDOS:
+            continue
+        for a in m["adjuntos"]:
+            clave = (a["mensaje"], a.get("attachment_id") or a["nombre"])
+            if clave not in _cache_comprobantes:
+                try:
+                    from . import lectura
+                    _cache_comprobantes[clave] = lectura.leer_comprobante(gmail.bajar_adjunto(a), a["mime"])
+                except Exception as e:
+                    _cache_comprobantes[clave] = {"legible": False, "error": repr(e)[:80]}
+            c = _cache_comprobantes[clave]
+            if not c.get("legible") or not c.get("valor"):
+                continue
+            ref = c.get("referencia") or f"{c.get('valor')}-{c.get('fecha')}-{c.get('origen')}"
+            if ref in vistos:
+                continue
+            vistos.add(ref)
+            suma += float(c["valor"])
+            leidos += 1
+    reg["pago"] = f"{leidos} comprobante(s), suma {suma:,.0f} vs pedido {total:,.0f}"
+    p = comparar_pagos(suma if leidos else None, total)
+    return [p] if p else []
+
+
 def evaluar(gmail, hilo, thread_id):
     primero = hilo["mensajes"][0]
     numero = numero_de_pedido(primero["asunto"])
@@ -132,6 +181,10 @@ def evaluar(gmail, hilo, thread_id):
         return reg, None, wc, None
     guia = effi.resumen_guia(candidatas[0])
     problemas = validar(wc, guia, numero)
+    try:
+        problemas += validar_pagos(gmail, hilo, wc, reg)
+    except Exception as e:
+        problemas.append(f"no se pudo validar el pago: {repr(e)[:100]}")
     reg.update(guia=guia.get("numero_guia"), transportadora=guia.get("transportadora"), problemas=problemas,
                estado_guia=guia.get("estado"), vigente=guia.get("vigente"), contenido=guia.get("contenido"))
     reg["accion"] = "inconsistencia" if problemas else "cerrar"
