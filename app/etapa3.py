@@ -141,6 +141,13 @@ def evaluar(gmail, hilo, thread_id):
     return reg, guia, wc, numero
 
 
+def _marcar_inconsistencia(gmail, thread_id):
+    """Por ahora NO se mueve nada cuando algo no coincide: el hilo se queda en REVISA SANDRA y solo se registra en el log.
+    Para volver a marcarlos con INCONSISTENCIAS ENVIOS: variable ETAPA3_MARCAR = si."""
+    if os.environ.get("ETAPA3_MARCAR", "no").strip().lower() in ("si", "sí", "1", "true"):
+        gmail.pasar_a(thread_id, "INCONSISTENCIAS ENVIOS", "REVISA SANDRA")
+
+
 def procesar(gmail, thread_id):
     hilo = gmail.hilo(thread_id)
     primero = hilo["mensajes"][0]
@@ -169,7 +176,7 @@ def procesar(gmail, thread_id):
         return
 
     if reg["accion"] == "inconsistencia":
-        gmail.pasar_a(thread_id, "INCONSISTENCIAS ENVIOS", "REVISA SANDRA")
+        _marcar_inconsistencia(gmail, thread_id)
         _registrar(reg)
         return
 
@@ -187,7 +194,7 @@ def procesar(gmail, thread_id):
             reg.update(accion="inconsistencia", razon=f"no se pudieron preparar los documentos: {repr(e)[:150]}")
             _registrar(reg)
             if Config.ETAPA3 == "live":
-                gmail.pasar_a(thread_id, "INCONSISTENCIAS ENVIOS", "REVISA SANDRA")
+                _marcar_inconsistencia(gmail, thread_id)
             return
         # orden: 1) etiqueta de la transportadora, 2) etiqueta remitente/destinatario (TSC), 3) hoja Garantía (impresora normal)
         impresion.imprimir(sticker, Config.PRINTER_ETIQUETA, f"Guia {numero}", cuadro=True)
