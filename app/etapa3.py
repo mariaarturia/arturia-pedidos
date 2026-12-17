@@ -26,7 +26,8 @@ def _tokens(nombre):
 
 
 def validar(wc, guia, numero) -> list:
-    """Lista de problemas; vacía si todo coincide."""
+    """Lista de problemas; vacía si todo coincide. La guía de Effi no trae correo ni número de pedido:
+    se cruza por nombre, teléfono y ciudad contra WooCommerce."""
     problemas = []
     if not wc:
         return [f"el pedido {numero} no existe en WooCommerce"]
@@ -34,15 +35,33 @@ def validar(wc, guia, numero) -> list:
         problemas.append(f"el pedido está {wc.get('status')} en WooCommerce")
     if not guia.get("numero_guia"):
         problemas.append("la guía de Effi no tiene número de guía")
+    if not guia.get("transportadora"):
+        problemas.append("la guía no indica la transportadora")
     envio, fact = wc.get("shipping") or {}, wc.get("billing") or {}
     nombres = [f"{x.get('first_name', '')} {x.get('last_name', '')}" for x in (envio, fact)]
     dest = _tokens(guia.get("destinatario"))
-    if not dest or not any(len(dest & _tokens(n)) >= min(2, len(_tokens(n))) and _tokens(n) for n in nombres):
+    if not dest or not any(_tokens(n) and len(dest & _tokens(n)) >= min(2, len(_tokens(n))) for n in nombres):
         problemas.append(f"el destinatario de la guía ({guia.get('destinatario')}) no coincide con el cliente del pedido")
-    correo = (fact.get("email") or "").lower()
-    if not correo or correo not in guia.get("correos", []):
-        problemas.append("el correo del cliente no aparece en la guía")
+    tel_guia = effi.solo_digitos(guia.get("telefono"))
+    tels = {effi.solo_digitos(x) for x in (envio.get("phone"), fact.get("phone")) if x}
+    if tel_guia and tels and tel_guia not in tels and not any(t and (t in tel_guia or tel_guia in t) for t in tels):
+        problemas.append("el teléfono de la guía no coincide con el del pedido")
+    ciudad_guia, ciudad_woo = norm(guia.get("ciudad")), norm(envio.get("city") or fact.get("city"))
+    if ciudad_guia and ciudad_woo and ciudad_guia not in ciudad_woo and ciudad_woo not in ciudad_guia:
+        problemas.append(f"la ciudad de la guía ({guia.get('ciudad')}) no coincide con la del pedido")
     return problemas
+
+
+def afinar(candidatas, wc):
+    """Si hay varias guías de la misma persona, se queda con las que coinciden en teléfono."""
+    if len(candidatas) < 2 or not wc:
+        return candidatas
+    envio, fact = wc.get("shipping") or {}, wc.get("billing") or {}
+    tels = {effi.solo_digitos(x) for x in (envio.get("phone"), fact.get("phone")) if x}
+    if not tels:
+        return candidatas
+    con_tel = [g for g in candidatas if effi.solo_digitos(effi.resumen_guia(g).get("telefono")) in tels]
+    return con_tel or candidatas
 
 
 def _guias():
@@ -64,13 +83,14 @@ def evaluar(gmail, hilo, thread_id):
     if wc:
         e = wc.get("shipping") or {}
         nombre = f"{e.get('first_name', '')} {e.get('last_name', '')}".strip()
-    candidatas = effi.buscar_guia(_guias(), numero, nombre)
+    candidatas = afinar(effi.buscar_guia(_guias(), numero, nombre), wc)
     if len(candidatas) != 1:
         reg.update(accion="inconsistencia", razon=f"se encontraron {len(candidatas)} guías en Effi para el pedido {numero}")
         return reg, None, wc, None
     guia = effi.resumen_guia(candidatas[0])
     problemas = validar(wc, guia, numero)
-    reg.update(guia=guia.get("numero_guia"), transportadora=guia.get("transportadora"), problemas=problemas)
+    reg.update(guia=guia.get("numero_guia"), transportadora=guia.get("transportadora"), problemas=problemas,
+               estado_guia=guia.get("estado"), vigente=guia.get("vigente"), contenido=guia.get("contenido"))
     reg["accion"] = "inconsistencia" if problemas else "cerrar"
     reg["razon"] = "; ".join(problemas) if problemas else "todo coincide"
     if not problemas and not guia.get("numero_guia"):
@@ -133,13 +153,31 @@ def ensayo():
         nums = sorted({n for _, v in effi._planos(g) for n in RE_PEDIDO.findall(v)})
         reg = {"etapa": 3, "ensayo": "guia", "guia": res.get("numero_guia"), "destinatario": res.get("destinatario"),
                "transportadora": res.get("transportadora"), "pedidos_mencionados": nums}
+        reg.update(ciudad=res.get("ciudad"), contenido=res.get("contenido"), estado_guia=res.get("estado"), vigente=res.get("vigente"))
         if len(nums) == 1:
             wc = woo.obtener_pedido(nums[0])
             reg["pedido"] = nums[0]
             reg["problemas"] = validar(wc, res, nums[0])
             reg["resultado"] = "coincide" if not reg["problemas"] else "no coincide"
         else:
-            reg["resultado"] = "no se pudo ligar a un solo pedido"
+            # sin número de pedido en la guía: se busca en WooCommerce el pedido de ese nombre y teléfono
+            toks = _tokens(res.get("destinatario"))
+            tel = effi.solo_digitos(res.get("telefono"))
+            posibles = []
+            for o in woo.pedidos_recientes(10):
+                for x in (o.get("shipping") or {}, o.get("billing") or {}):
+                    n = _tokens(f"{x.get('first_name', '')} {x.get('last_name', '')}")
+                    if n and len(toks & n) >= min(2, len(n)):
+                        posibles.append(o)
+                        break
+            posibles = [o for o in posibles if not tel or effi.solo_digitos((o.get("billing") or {}).get("phone")) == tel] or posibles
+            reg["pedidos_posibles"] = [o["id"] for o in posibles][:5]
+            if len(posibles) == 1:
+                reg["pedido"] = posibles[0]["id"]
+                reg["problemas"] = validar(posibles[0], res, posibles[0]["id"])
+                reg["resultado"] = "coincide" if not reg["problemas"] else "no coincide"
+            else:
+                reg["resultado"] = f"{len(posibles)} pedidos posibles en WooCommerce"
         _registrar(reg)
 
 
