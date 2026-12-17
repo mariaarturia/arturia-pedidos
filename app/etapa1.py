@@ -177,9 +177,8 @@ def procesar_hilo(gmail, thread_id: str):
         asunto_hilo = primero["asunto"] if primero["asunto"].lower().startswith("re:") else "Re: " + primero["asunto"]
         # La respuesta queda en el mismo hilo, dirigida solo al cliente y marcada como del sistema.
         gmail.enviar(email, asunto_hilo, cuerpo, thread_id=thread_id, responde_a=ultimo, marca=d.accion)
-        if d.accion == "confirmar":
-            gmail.poner_etiqueta(thread_id, "ENVIOS")  # solo el pedido confirmado pasa a ENVIOS; los demás esperan al cliente en la bandeja
-    # revision_humana: no se toca (ni respuesta ni etiqueta); queda en la bandeja de entrada para una persona
+        gmail.poner_etiqueta(thread_id, "ENVIOS")  # lo que el sistema atiende queda en ENVIOS para que no se pierda (solo se agrega; nunca se quitan etiquetas)
+    # revision_humana: no se toca (ni respuesta ni etiqueta ni se quita nada); lo atiende una persona
     _registrar(reg)
 
 
