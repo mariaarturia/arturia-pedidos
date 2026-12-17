@@ -11,7 +11,7 @@ import re
 import time
 from datetime import datetime, timezone
 
-from . import effi, impresion, reglas, woo
+from . import documentos, effi, impresion, reglas, woo
 from .config import Config
 from .etapa1 import _registrar, numero_de_pedido
 from .reglas import TZ, norm
@@ -86,6 +86,17 @@ def afinar(candidatas, wc):
     return candidatas
 
 
+def _descargar_pdf(url) -> bytes:
+    """Baja el PDF de la etiqueta que Effi YA generó (no genera nada nuevo en Effi)."""
+    import requests
+    if not url:
+        raise ValueError("la guía de Effi no tiene PDF de etiqueta")
+    r = requests.get(url, timeout=60)
+    if r.status_code != 200 or r.content[:4] != b"%PDF":
+        raise ValueError(f"el PDF de la etiqueta no se pudo bajar (status {r.status_code})")
+    return r.content
+
+
 def _guias():
     if time.time() - _cache_guias["t"] > 120:  # una sola consulta a Effi cada 2 minutos para todos los pedidos
         _cache_guias["datos"], _cache_guias["t"] = effi.guias_recientes(10), time.time()
@@ -105,7 +116,17 @@ def evaluar(gmail, hilo, thread_id):
     if wc:
         e = wc.get("shipping") or {}
         nombre = f"{e.get('first_name', '')} {e.get('last_name', '')}".strip()
-    candidatas = afinar(effi.buscar_guia(_guias(), numero, nombre), wc)
+    if wc and wc.get("guia_wp"):
+        gw = effi.solo_digitos(wc["guia_wp"])
+        candidatas = [g for g in _guias() if effi.solo_digitos(effi.resumen_guia(g).get("numero_guia")) == gw]
+        reg["union"] = "guia_en_wordpress"
+    else:
+        candidatas = effi.buscar_guia(_guias(), numero, nombre)
+        if not candidatas and wc:
+            f = wc.get("billing") or {}
+            candidatas = effi.buscar_guia(_guias(), numero, f"{f.get('first_name', '')} {f.get('last_name', '')}".strip())
+        candidatas = afinar(candidatas, wc)
+        reg["union"] = "nombre_telefono_ciudad"
     if len(candidatas) != 1:
         reg.update(accion="inconsistencia", razon=f"se encontraron {len(candidatas)} guías en Effi para el pedido {numero}")
         return reg, None, wc, None
@@ -132,6 +153,14 @@ def procesar(gmail, thread_id):
         return
     reg, guia, wc, numero = r
     if Config.ETAPA3 != "live":
+        if reg.get("accion") == "cerrar" and guia:  # ensayo: ¿se podrían armar los 3 documentos? (no imprime nada)
+            try:
+                _descargar_pdf(guia.get("url_sticker"))
+                documentos.pdf_etiqueta_envio(wc, numero)
+                documentos.pdf_garantia(wc, numero)
+                reg["documentos"] = "listos (no se imprimió: modo prueba)"
+            except Exception as e:
+                reg["documentos"] = f"error: {repr(e)[:120]}"
         _registrar(reg)
         return
 
@@ -146,8 +175,20 @@ def procesar(gmail, thread_id):
             reg.update(accion="sin_configurar", razon="falta PRINTNODE_KEY o las impresoras")
             _registrar(reg)
             return
-        impresion.imprimir(impresion.pdf_etiqueta(guia, wc, numero), Config.PRINTER_ETIQUETA, f"Etiqueta {numero}")
-        impresion.imprimir(impresion.pdf_pedido(wc, numero, guia), Config.PRINTER_PEDIDO, f"Pedido {numero}")
+        try:  # primero se arman las tres piezas; si alguna falla, no se imprime NINGUNA
+            sticker = _descargar_pdf(guia.get("url_sticker"))
+            pdf_envio = documentos.pdf_etiqueta_envio(wc, numero)
+            pdf_gar = documentos.pdf_garantia(wc, numero)
+        except Exception as e:
+            reg.update(accion="inconsistencia", razon=f"no se pudieron preparar los documentos: {repr(e)[:150]}")
+            _registrar(reg)
+            if Config.ETAPA3 == "live":
+                gmail.pasar_a(thread_id, "INCONSISTENCIAS ENVIOS", "REVISA SANDRA")
+            return
+        # orden: 1) etiqueta de la transportadora, 2) etiqueta remitente/destinatario (TSC), 3) hoja Garantía (impresora normal)
+        impresion.imprimir(sticker, Config.PRINTER_ETIQUETA, f"Guia {numero}")
+        impresion.imprimir(pdf_envio, Config.PRINTER_ETIQUETA, f"Etiqueta envio {numero}")
+        impresion.imprimir(pdf_gar, Config.PRINTER_PEDIDO, f"Garantia {numero}")
         reg["impreso"] = True
     if "cierre" in Config.ETAPA3_PASOS:
         asunto = f"Despacho pedido #{numero}"
@@ -253,34 +294,6 @@ def diag_documentos():
             _registrar({"etapa": 3, "ensayo": "woo_guia_error", "pedido": num, "razon": repr(e)[:150]})
 
 
-def diag_wp(numero=223588):
-    """Prueba de SOLO LECTURA de los documentos de WordPress. No imprime nada y no cambia nada.
-    La Garantía solo se descarga si ya existe (así no se crea ningún documento nuevo)."""
-    if not (os.environ.get("WP_USUARIO") and os.environ.get("WP_CLAVE")):
-        return
-    from . import wpdocs
-    reg = {"etapa": 3, "ensayo": "wp_docs", "pedido": numero}
-    try:
-        wp = wpdocs.WP()
-        reg["sesion"] = "ok"
-        e = wp.enlaces(numero)
-        reg["enlaces"] = {"garantia": bool(e["garantia"]), "garantia_existe": e["garantia_existe"], "etiqueta": bool(e["etiqueta"])}
-        if e["garantia"] and e["garantia_existe"]:
-            r = wp.get(e["garantia"])
-            reg["garantia_pdf"] = {"status": r.status_code, "bytes": len(r.content), "pdf": r.content[:4] == b"%PDF",
-                                   "paginas": wpdocs.paginas_pdf(r.content)}
-        if e["etiqueta"]:
-            r = wp.get(e["etiqueta"])
-            t = r.text
-            reg["etiqueta_html"] = {"status": r.status_code, "bytes": len(t), "tipo": r.headers.get("content-type"),
-                                    "tiene_remitente": "Remitente" in t, "tiene_destinatario": "Destinatario" in t,
-                                    "tiene_pedido_no": "Pedido" in t}
-        reg["accesos"] = wp.accesos
-    except Exception as ex:
-        reg["error"] = repr(ex)[:200]
-    _registrar(reg)
-
-
 def prueba_impresion():
     """Imprime UNA vez una etiqueta y una hoja de pedido de PRUEBA (datos inventados) en las impresoras configuradas.
     Solo corre si en Render se pone PRUEBA_IMPRESION=si; sirve para probar PrintNode sin tocar pedidos reales."""
@@ -290,15 +303,18 @@ def prueba_impresion():
     wc = {"id": 999999, "total": 100000.0, "status": "processing", "payment_method_title": "PRUEBA",
           "shipping": {"first_name": "PRUEBA", "last_name": "NO ENVIAR", "address_1": "Calle 1 # 2 - 3",
                        "city": "Bogotá", "state": "Cundinamarca", "phone": "3000000000"},
-          "billing": {}, "line_items": [{"name": "Producto de prueba", "quantity": 1, "total": "100000"}]}
+          "billing": {"first_name": "PRUEBA", "last_name": "NO ENVIAR", "address_1": "Calle 1 # 2 - 3", "city": "Bogotá",
+                      "state": "Cundinamarca", "email": "prueba@example.com", "phone": "3000000000"},
+          "fecha_completa": "2026-12-17T10:00:00", "shipping_lines": [{"method_title": "PRUEBA", "total": "0"}],
+          "line_items": [{"name": "Producto de prueba", "sku": "PRUEBA", "quantity": 1, "total": "100000"}]}
     g = {"numero_guia": "000000000000", "destinatario": "PRUEBA NO ENVIAR", "transportadora": "Interrapidísimo",
          "direccion": "Calle 1 # 2 - 3", "ciudad": "Bogotá", "telefono": "3000000000", "contenido": "PRUEBA"}
     hecho = []
     if Config.PRINTER_ETIQUETA:
-        impresion.imprimir(impresion.pdf_etiqueta(g, wc, "999999"), Config.PRINTER_ETIQUETA, "PRUEBA etiqueta")
+        impresion.imprimir(documentos.pdf_etiqueta_envio(wc, "999999"), Config.PRINTER_ETIQUETA, "PRUEBA etiqueta")
         hecho.append("etiqueta")
     if Config.PRINTER_PEDIDO:
-        impresion.imprimir(impresion.pdf_pedido(wc, "999999", g), Config.PRINTER_PEDIDO, "PRUEBA pedido")
+        impresion.imprimir(documentos.pdf_garantia(wc, "999999"), Config.PRINTER_PEDIDO, "PRUEBA garantia")
         hecho.append("pedido")
     _registrar({"etapa": 3, "ensayo": "prueba_impresion", "impreso": hecho})
 
@@ -330,10 +346,6 @@ def ciclo3(gmail):
             diag_documentos()
         except Exception as e:
             _registrar({"etapa": 3, "ensayo": "documentos_error", "razon": repr(e)[:200]})
-        try:
-            diag_wp()
-        except Exception as e:
-            _registrar({"etapa": 3, "ensayo": "wp_docs_error", "razon": repr(e)[:200]})
     id_rs = gmail.etiquetas().get("REVISA SANDRA")
     if not id_rs:
         return
