@@ -2,6 +2,7 @@
 La clave (WP_DOCS_CLAVE) vive solo en Render."""
 import base64
 import os
+import re
 
 import requests
 
@@ -41,6 +42,26 @@ def etiqueta_html(pedido) -> str:
     return r.json()["html"]
 
 
+ULTIMO = {"conversor": ""}
+
+
+def html_a_pdf(html: str) -> bytes:
+    """Convierte la etiqueta (página web del plugin) a PDF de 4x4 pulgadas, escala 90 % como la imprime la bodega."""
+    from weasyprint import CSS, HTML
+    html = re.sub(r"(?is)<script.*?</script>", "", html)
+    base = os.environ.get("WOO_URL", "").rstrip("/") + "/"
+    css = CSS(string="@page { size: 4in 4in; margin: 0 } html { zoom: 0.9 }")
+    ULTIMO["conversor"] = "weasyprint"
+    return HTML(string=html, base_url=base).write_pdf(stylesheets=[css])
+
+
+def etiqueta_pdf(pedido) -> bytes:
+    pdf = html_a_pdf(etiqueta_html(pedido))
+    if pdf[:4] != b"%PDF":
+        raise RuntimeError("etiqueta: no es PDF")
+    return pdf
+
+
 def diagnostico(pedidos):
     """Registra solo estado/tamaños, sin datos de clientes."""
     out = {"estado": estado()}
@@ -53,6 +74,9 @@ def diagnostico(pedidos):
         try:
             h = etiqueta_html(n)
             info["etiqueta_chars"] = len(h)
+            pdf = html_a_pdf(h)
+            info["etiqueta_pdf_paginas"] = pdf.count(b"/Type /Page") - pdf.count(b"/Type /Pages")
+            info["conversor"] = ULTIMO["conversor"]
         except Exception as e:
             info["etiqueta_error"] = repr(e)[:160]
         out[str(n)] = info
