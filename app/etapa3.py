@@ -303,6 +303,24 @@ def prueba_impresion():
     ped = os.environ.get("PRUEBA_PEDIDO", "").strip()
     if ped.isdigit():  # prueba con los documentos ORIGINALES de un pedido ya despachado (solo se imprimen, no se envía nada)
         hecho = []
+        wc0 = woo.obtener_pedido(ped)
+        cand = []
+        if wc0 and wc0.get("guia_wp"):
+            gw = effi.solo_digitos(wc0["guia_wp"])
+            cand = [g for g in _guias() if effi.solo_digitos(effi.resumen_guia(g).get("numero_guia")) == gw]
+        elif wc0:
+            for sec in ("shipping", "billing"):
+                d = wc0.get(sec) or {}
+                nom = f"{d.get('first_name', '')} {d.get('last_name', '')}".strip()
+                cand = afinar(effi.buscar_guia(_guias(), ped, nom), wc0)
+                if cand:
+                    break
+        if len(cand) == 1 and Config.PRINTER_ETIQUETA:  # 1) etiqueta de la transportadora (original de Effi)
+            impresion.imprimir(_descargar_pdf(effi.resumen_guia(cand[0]).get("url_sticker")), Config.PRINTER_ETIQUETA,
+                               f"PRUEBA original guia {ped}")
+            hecho.append("guia transportadora original")
+        else:
+            hecho.append(f"guia transportadora NO impresa: {len(cand)} guias encontradas")
         if Config.PRINTER_ETIQUETA:
             impresion.imprimir(wpdocs.etiqueta_pdf(ped), Config.PRINTER_ETIQUETA, f"PRUEBA original etiqueta {ped}")
             hecho.append("etiqueta original")
