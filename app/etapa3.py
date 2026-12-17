@@ -186,8 +186,8 @@ def procesar(gmail, thread_id):
                 gmail.pasar_a(thread_id, "INCONSISTENCIAS ENVIOS", "REVISA SANDRA")
             return
         # orden: 1) etiqueta de la transportadora, 2) etiqueta remitente/destinatario (TSC), 3) hoja Garantía (impresora normal)
-        impresion.imprimir(sticker, Config.PRINTER_ETIQUETA, f"Guia {numero}")
-        impresion.imprimir(pdf_envio, Config.PRINTER_ETIQUETA, f"Etiqueta envio {numero}")
+        impresion.imprimir(sticker, Config.PRINTER_ETIQUETA, f"Guia {numero}", cuadro=True)
+        impresion.imprimir(pdf_envio, Config.PRINTER_ETIQUETA, f"Etiqueta envio {numero}", cuadro=True)
         impresion.imprimir(pdf_gar, Config.PRINTER_PEDIDO, f"Garantia {numero}")
         reg["impreso"] = True
     if "cierre" in Config.ETAPA3_PASOS:
@@ -317,12 +317,12 @@ def prueba_impresion():
                     break
         if len(cand) == 1 and Config.PRINTER_ETIQUETA:  # 1) etiqueta de la transportadora (original de Effi)
             impresion.imprimir(_descargar_pdf(effi.resumen_guia(cand[0]).get("url_sticker")), Config.PRINTER_ETIQUETA,
-                               f"PRUEBA original guia {ped}")
+                               f"PRUEBA original guia {ped}", cuadro=True)
             hecho.append("guia transportadora original")
         else:
             hecho.append(f"guia transportadora NO impresa: {len(cand)} guias encontradas")
         if Config.PRINTER_ETIQUETA:
-            impresion.imprimir(wpdocs.etiqueta_pdf(ped), Config.PRINTER_ETIQUETA, f"PRUEBA original etiqueta {ped}")
+            impresion.imprimir(wpdocs.etiqueta_pdf(ped), Config.PRINTER_ETIQUETA, f"PRUEBA original etiqueta {ped}", cuadro=True)
             hecho.append("etiqueta original")
         if Config.PRINTER_PEDIDO:
             impresion.imprimir(wpdocs.garantia_pdf(ped), Config.PRINTER_PEDIDO, f"PRUEBA original garantia {ped}")
@@ -425,6 +425,9 @@ def ciclo3(gmail):
         if Config.PRINTNODE_KEY:
             try:
                 _registrar({"etapa": 3, "ensayo": "printnode", "impresoras": impresion.impresoras()})
+                if Config.PRINTER_ETIQUETA:
+                    _registrar({"etapa": 3, "ensayo": "papel_tsc", "papeles": impresion.papeles(Config.PRINTER_ETIQUETA),
+                                "elegido": impresion.papel_cuadrado(Config.PRINTER_ETIQUETA)})
             except Exception as e:
                 _registrar({"etapa": 3, "ensayo": "printnode_error", "razon": repr(e)})
         try:
