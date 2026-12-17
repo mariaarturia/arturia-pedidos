@@ -50,6 +50,12 @@ def html_a_pdf(html: str) -> bytes:
     from weasyprint import CSS, HTML
     html = re.sub(r"(?is)<script.*?</script>", "", html)
     base = os.environ.get("WOO_URL", "").rstrip("/") + "/"
+    # el tamaño de la etiqueta se pone DENTRO de la página (al final del <head>) para que gane sobre el estilo propio del plugin
+    estilo = "<style>@page { size: 4in 4in; margin: 0 } html { zoom: 0.9 }</style>"
+    if re.search(r"(?i)</head>", html):
+        html = re.sub(r"(?i)</head>", lambda m: estilo + "</head>", html, count=1)
+    else:
+        html = estilo + html
     css = CSS(string="@page { size: 4in 4in; margin: 0 } html { zoom: 0.9 }")
     ULTIMO["conversor"] = "weasyprint"
     doc = HTML(string=html, base_url=base).render(stylesheets=[css])
