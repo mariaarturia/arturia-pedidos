@@ -52,16 +52,37 @@ def validar(wc, guia, numero) -> list:
     return problemas
 
 
+def _num(x):
+    try:
+        return float(str(x).replace("$", "").replace(".", "").replace(",", ".")) if x not in (None, "") else None
+    except ValueError:
+        return None
+
+
+def _cerca(valor, total, tol=0.02):
+    v = _num(valor)
+    return v is not None and total and abs(v - total) <= tol * total
+
+
 def afinar(candidatas, wc):
-    """Si hay varias guías de la misma persona, se queda con las que coinciden en teléfono."""
+    """Varias guías de la misma persona (p. ej. dos compras distintas el mismo día): se queda con la que
+    corresponde a ESTE pedido. Primero por teléfono, luego se descartan las no vigentes o sin número y,
+    por último, por valor declarado = total del pedido. Si aun así hay duda, devuelve varias (-> revisión humana)."""
     if len(candidatas) < 2 or not wc:
         return candidatas
     envio, fact = wc.get("shipping") or {}, wc.get("billing") or {}
     tels = {effi.solo_digitos(x) for x in (envio.get("phone"), fact.get("phone")) if x}
-    if not tels:
-        return candidatas
-    con_tel = [g for g in candidatas if effi.solo_digitos(effi.resumen_guia(g).get("telefono")) in tels]
-    return con_tel or candidatas
+    if tels:
+        con_tel = [g for g in candidatas if effi.solo_digitos(effi.resumen_guia(g).get("telefono")) in tels]
+        candidatas = con_tel or candidatas
+    if len(candidatas) > 1:
+        buenas = [g for g in candidatas if effi.resumen_guia(g).get("numero_guia") and effi.resumen_guia(g).get("vigente") != "0"]
+        candidatas = buenas or candidatas
+    if len(candidatas) > 1:
+        por_valor = [g for g in candidatas if _cerca(effi.resumen_guia(g).get("valor_declarado"), wc.get("total"))]
+        if len(por_valor) == 1:
+            candidatas = por_valor
+    return candidatas
 
 
 def _guias():
@@ -171,7 +192,17 @@ def ensayo():
                         posibles.append(o)
                         break
             posibles = [o for o in posibles if not tel or effi.solo_digitos((o.get("billing") or {}).get("phone")) == tel] or posibles
+            if len(posibles) > 1:
+                ciu = _tokens(res.get("ciudad"))
+                por_ciudad = [o for o in posibles if ciu and ciu & _tokens((o.get("shipping") or {}).get("city"))]
+                posibles = por_ciudad or posibles
+            if len(posibles) > 1:
+                por_valor = [o for o in posibles if _cerca(res.get("valor_declarado"), o.get("total"))]
+                if len(por_valor) == 1:
+                    posibles = por_valor
+            reg["valor_guia"] = res.get("valor_declarado")
             reg["pedidos_posibles"] = [o["id"] for o in posibles][:5]
+            reg["totales"] = [o.get("total") for o in posibles][:5]
             if len(posibles) == 1:
                 reg["pedido"] = posibles[0]["id"]
                 reg["problemas"] = validar(posibles[0], res, posibles[0]["id"])
