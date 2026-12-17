@@ -91,6 +91,15 @@ def procesar_hilo(gmail, thread_id: str):
     pedido = lectura.extraer_pedido(texto)
     pedido["numero"] = numero
     wc = woo.obtener_pedido(numero)
+    if not bot and not cliente and wc:
+        # misma compra montada con otro número: mismo cliente, dirección, productos y pago
+        original = reglas.pedido_duplicado_de(wc, woo.pedidos_recientes(Config.DIAS_ATRAS + 5))
+        if original:
+            _registrar({"hilo": thread_id, "pedido": numero, "accion": "duplicado", "modo": Config.MODO,
+                        "razon": f"misma compra que el pedido {original} (mismo cliente, dirección, productos y pago)"})
+            if Config.MODO == "live":
+                gmail.pasar_a(thread_id, "PEDIDOS PAGINA", "INBOX")
+            return
     fecha = datetime.fromtimestamp(primero["fecha_ms"] / 1000, tz=timezone.utc).astimezone(TZ).date()
 
     comprobante = None
