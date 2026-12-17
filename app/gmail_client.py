@@ -50,6 +50,15 @@ class Gmail:
         if body["addLabelIds"] or body["removeLabelIds"]:
             self.api.users().threads().modify(userId="me", id=thread_id, body=body).execute()
 
+    def cerrar_revision(self, thread_id, destino):
+        """Despacho listo: agrega la etiqueta destino y retira SOLO la etiqueta exacta REVISA SANDRA
+        (nunca sus subcarpetas ni ninguna otra etiqueta)."""
+        a = self.id_etiqueta(destino)
+        q = self.etiquetas().get("REVISA SANDRA")
+        body = {"addLabelIds": [a] if a else [], "removeLabelIds": [q] if q else []}
+        if body["addLabelIds"] or body["removeLabelIds"]:
+            self.api.users().threads().modify(userId="me", id=thread_id, body=body).execute()
+
     # ---- lectura
     def buscar(self, consulta, max_resultados=50):
         r = self.api.users().threads().list(userId="me", q=consulta, maxResults=max_resultados).execute()
