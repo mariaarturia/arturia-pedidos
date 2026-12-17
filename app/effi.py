@@ -108,6 +108,7 @@ def resumen_guia(g) -> dict:
             "vigente": v("vigente"),
             "valor_declarado": v("valor_declarado"),
             "guia_id": v("id"),
+            "url_sticker": v("url_sticker_transportadora"),
         }
     numero = (_primero(g, "guia", "num") or _primero(g, "num", "guia") or _primero(g, "guia", "nro")
               or _primero(g, "numero_guia"))
