@@ -237,14 +237,20 @@ def diag_documentos():
                 info["error"] = repr(e)[:150]
             reg[campo] = info
         _registrar(reg)
-    # hoja del pedido: qué trae WooCommerce del pedido (solo nombres de campos, sin datos del cliente)
-    try:
-        r = woo._get("orders/223715")
-        o = r.json() if r.status_code == 200 else {}
-        _registrar({"etapa": 3, "ensayo": "woo_campos", "status": r.status_code, "campos": sorted(o.keys()),
-                    "meta_claves": sorted({m.get("key") for m in o.get("meta_data", [])})[:60]})
-    except Exception as e:
-        _registrar({"etapa": 3, "ensayo": "woo_campos_error", "razon": repr(e)[:150]})
+    # campo "Guía" de Arturia Envíos: en pedidos ya despachados, ¿con qué nombre lo guarda WordPress?
+    import re as _re
+    for num in (223316, 223588, 223587, 223581):
+        try:
+            r = woo._get(f"orders/{num}")
+            o = r.json() if r.status_code == 200 else {}
+            metas = o.get("meta_data", []) or []
+            claves = sorted({str(m.get("key")) for m in metas if not str(m.get("key")).startswith(("_cwcam_effi_audit", "_wc_order_attribution"))})
+            valores = {str(m.get("key")): str(m.get("value"))[:40] for m in metas
+                       if _re.search(r"gu[ií]a|guide|transport|envio|tracking|carrier", str(m.get("key")), _re.I)}
+            _registrar({"etapa": 3, "ensayo": "woo_guia", "pedido": num, "status": r.status_code,
+                        "meta_claves": claves[:60], "campos_guia": valores})
+        except Exception as e:
+            _registrar({"etapa": 3, "ensayo": "woo_guia_error", "pedido": num, "razon": repr(e)[:150]})
 
 
 def prueba_impresion():
