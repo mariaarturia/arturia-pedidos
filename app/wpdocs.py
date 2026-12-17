@@ -46,17 +46,17 @@ ULTIMO = {"conversor": "", "paginas": 0}
 
 
 def html_a_pdf(html: str) -> bytes:
-    """Convierte la etiqueta (página web del plugin) a PDF de 4x4 pulgadas, escala 90 % como la imprime la bodega."""
+    """Convierte la etiqueta (página web del plugin) a PDF de 4x4 pulgadas, márgenes predeterminados de Chrome (10 mm) y escala 90 %, como la imprime la bodega."""
     from weasyprint import CSS, HTML
     html = re.sub(r"(?is)<script.*?</script>", "", html)
     base = os.environ.get("WOO_URL", "").rstrip("/") + "/"
     # el tamaño de la etiqueta se pone DENTRO de la página (al final del <head>) para que gane sobre el estilo propio del plugin
-    estilo = "<style>@page { size: 4in 4in; margin: 0 } html { zoom: 0.9 }</style>"
+    estilo = "<style>@page { size: 4in 4in; margin: 10mm } html { zoom: 0.9; width: 3.57in }</style>"
     if re.search(r"(?i)</head>", html):
         html = re.sub(r"(?i)</head>", lambda m: estilo + "</head>", html, count=1)
     else:
         html = estilo + html
-    css = CSS(string="@page { size: 4in 4in; margin: 0 } html { zoom: 0.9 }")
+    css = CSS(string="@page { size: 4in 4in; margin: 10mm } html { zoom: 0.9; width: 3.57in }")
     ULTIMO["conversor"] = "weasyprint"
     doc = HTML(string=html, base_url=base).render(stylesheets=[css])
     ULTIMO["paginas"] = len(doc.pages)
