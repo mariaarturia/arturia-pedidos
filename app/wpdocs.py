@@ -42,7 +42,7 @@ def etiqueta_html(pedido) -> str:
     return r.json()["html"]
 
 
-ULTIMO = {"conversor": ""}
+ULTIMO = {"conversor": "", "paginas": 0}
 
 
 def html_a_pdf(html: str) -> bytes:
@@ -52,7 +52,9 @@ def html_a_pdf(html: str) -> bytes:
     base = os.environ.get("WOO_URL", "").rstrip("/") + "/"
     css = CSS(string="@page { size: 4in 4in; margin: 0 } html { zoom: 0.9 }")
     ULTIMO["conversor"] = "weasyprint"
-    return HTML(string=html, base_url=base).write_pdf(stylesheets=[css])
+    doc = HTML(string=html, base_url=base).render(stylesheets=[css])
+    ULTIMO["paginas"] = len(doc.pages)
+    return doc.write_pdf()
 
 
 def etiqueta_pdf(pedido) -> bytes:
@@ -75,7 +77,7 @@ def diagnostico(pedidos):
             h = etiqueta_html(n)
             info["etiqueta_chars"] = len(h)
             pdf = html_a_pdf(h)
-            info["etiqueta_pdf_paginas"] = pdf.count(b"/Type /Page") - pdf.count(b"/Type /Pages")
+            info["etiqueta_pdf_paginas"] = ULTIMO["paginas"]
             info["conversor"] = ULTIMO["conversor"]
         except Exception as e:
             info["etiqueta_error"] = repr(e)[:160]
