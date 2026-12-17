@@ -73,15 +73,47 @@ def _primero(guia, *pistas, excluir=()):
     return None
 
 
+def transportadora_corta(txt):
+    t = norm(txt)
+    if "servientrega" in t:
+        return "Servientrega"
+    if "inter" in t and "rapid" in t:
+        return "Interrapidísimo"
+    return (txt or "").strip() or None
+
+
+def solo_digitos(txt, ultimos=10):
+    d = re.sub(r"\D", "", str(txt or ""))
+    return d[-ultimos:] if len(d) >= ultimos else d
+
+
 def resumen_guia(g) -> dict:
-    """Saca los datos que se validan, buscando por el nombre de la clave (no se conocen de antemano)."""
+    """Datos de la guía. Effi la entrega plana (guia, nombre_destinatario, telefonos_destinatario...);
+    si algún día cambia el formato, se busca por el nombre de la clave."""
+    if isinstance(g, dict) and ("guia" in g or "nombre_destinatario" in g):
+        def v(k):
+            x = g.get(k)
+            return str(x).strip() if x not in (None, "") else None
+        return {
+            "numero_guia": v("guia"),
+            "destinatario": v("nombre_destinatario"),
+            "correos": [],
+            "transportadora": transportadora_corta(v("nombre_transportadora") or v("nombre_transportadora_efficommerce")),
+            "direccion": v("direccion_destinatario"),
+            "ciudad": v("nombre_ciudad_destinatario"),
+            "telefono": v("telefonos_destinatario"),
+            "contenido": v("contenido"),
+            "dni": v("dni_destinatario"),
+            "estado": v("estado"),
+            "vigente": v("vigente"),
+        }
     numero = (_primero(g, "guia", "num") or _primero(g, "num", "guia") or _primero(g, "guia", "nro")
-              or _primero(g, "numero_guia") or _primero(g, "guia", excluir=("estado", "transport", "id_", "fecha")))
+              or _primero(g, "numero_guia"))
     return {
         "numero_guia": numero,
         "destinatario": _primero(g, "destinatario", "nombre") or _primero(g, "destinatario") or _primero(g, "cliente", "nombre"),
         "correos": [c.lower() for _, v in _planos(g) for c in RE_CORREO.findall(v)],
-        "transportadora": _primero(g, "transportadora", "nombre") or _primero(g, "transportadora"),
+        "transportadora": transportadora_corta(_primero(g, "transportadora", "nombre") or _primero(g, "transportadora")),
         "direccion": _primero(g, "direccion"),
         "ciudad": _primero(g, "ciudad") or _primero(g, "municipio"),
         "telefono": _primero(g, "telefono") or _primero(g, "celular"),
