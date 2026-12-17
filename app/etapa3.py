@@ -6,6 +6,7 @@ PRODUCTOS DESPACHADOS. Si algo no coincide no envía nada y deja el hilo en INCO
 ETAPA3=shadow (por defecto): valida y registra lo que haría, sin imprimir ni escribir.
 """
 import logging
+import os
 import re
 import time
 from datetime import datetime, timezone
@@ -212,9 +213,40 @@ def ensayo():
         _registrar(reg)
 
 
+def prueba_impresion():
+    """Imprime UNA vez una etiqueta y una hoja de pedido de PRUEBA (datos inventados) en las impresoras configuradas.
+    Solo corre si en Render se pone PRUEBA_IMPRESION=si; sirve para probar PrintNode sin tocar pedidos reales."""
+    if not (Config.PRINTNODE_KEY and (Config.PRINTER_ETIQUETA or Config.PRINTER_PEDIDO)):
+        _registrar({"etapa": 3, "ensayo": "prueba_impresion", "razon": "falta PRINTNODE_KEY o el número de impresora"})
+        return
+    wc = {"id": 999999, "total": 100000.0, "status": "processing", "payment_method_title": "PRUEBA",
+          "shipping": {"first_name": "PRUEBA", "last_name": "NO ENVIAR", "address_1": "Calle 1 # 2 - 3",
+                       "city": "Bogotá", "state": "Cundinamarca", "phone": "3000000000"},
+          "billing": {}, "line_items": [{"name": "Producto de prueba", "quantity": 1, "total": "100000"}]}
+    g = {"numero_guia": "000000000000", "destinatario": "PRUEBA NO ENVIAR", "transportadora": "Interrapidísimo",
+         "direccion": "Calle 1 # 2 - 3", "ciudad": "Bogotá", "telefono": "3000000000", "contenido": "PRUEBA"}
+    hecho = []
+    if Config.PRINTER_ETIQUETA:
+        impresion.imprimir(impresion.pdf_etiqueta(g, wc, "999999"), Config.PRINTER_ETIQUETA, "PRUEBA etiqueta")
+        hecho.append("etiqueta")
+    if Config.PRINTER_PEDIDO:
+        impresion.imprimir(impresion.pdf_pedido(wc, "999999", g), Config.PRINTER_PEDIDO, "PRUEBA pedido")
+        hecho.append("pedido")
+    _registrar({"etapa": 3, "ensayo": "prueba_impresion", "impreso": hecho})
+
+
+_prueba = {"hecha": False}
+
+
 def ciclo3(gmail):
     if Config.ETAPA3 == "off":
         return
+    if os.environ.get("PRUEBA_IMPRESION", "").lower() in ("si", "sí", "1", "true") and not _prueba["hecha"]:
+        _prueba["hecha"] = True
+        try:
+            prueba_impresion()
+        except Exception as e:
+            _registrar({"etapa": 3, "ensayo": "prueba_impresion_error", "razon": repr(e)})
     if not _ensayo["hecho"] and Config.EFFI_KEY and Config.ETAPA3 != "live":
         _ensayo["hecho"] = True
         if Config.PRINTNODE_KEY:
