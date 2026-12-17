@@ -356,7 +356,8 @@ def ensayo_flujo(gmail, pedido):
         _registrar({"etapa": 3, "ensayo": "flujo", "pedido": pedido, "razon": "no encontré el correo del pedido"})
         return
     tid = next(iter(hilos))
-    r = evaluar(gmail, gmail.hilo(tid), tid)
+    hilo = gmail.hilo(tid)
+    r = evaluar(gmail, hilo, tid)
     if not r:
         return
     reg, guia, wc, numero = r
@@ -374,12 +375,14 @@ def ensayo_flujo(gmail, pedido):
                         f"correo a {Config.CORREO_DESPACHOS} con pedido {numero}, {guia.get('transportadora')}, "
                         f"{guia.get('destinatario')}, guia {guia.get('numero_guia')}",
                         "etiqueta PRODUCTOS DESPACHADOS"]
-        dest = os.environ.get("PRUEBA_CORREO", "").strip()
-        if "@" in dest:  # correo de cierre de PRUEBA: solo a esta dirección, fuera del hilo del pedido, sin tocar etiquetas
-            cuerpo = (f"Pedido: #{numero}\nTransportadora: {guia.get('transportadora') or ''}\n"
+        if os.environ.get("PRUEBA_CORREO_DESPACHOS", "").strip().lower() in ("si", "sí", "1", "true"):
+            # igual que el cierre real (respuesta dentro del hilo, a despachos, mismo asunto) pero con PRUEBA en el cuerpo
+            cuerpo = (f"PRUEBA: este correo es de prueba, no es un despacho real.\n\nPedido: #{numero}\n"
+                      f"Transportadora: {guia.get('transportadora') or ''}\n"
                       f"Cliente: {guia.get('destinatario') or ''}\nGuía: {guia.get('numero_guia')}\n\nImportaciones Arturia")
-            gmail.enviar(dest, f"PRUEBA - Despacho pedido #{numero}", cuerpo, marca="prueba")
-            reg["correo_prueba"] = "enviado solo a la dirección de prueba (no a despachos; hilo y etiquetas sin tocar)"
+            gmail.enviar(Config.CORREO_DESPACHOS, f"Despacho pedido #{numero}", cuerpo, thread_id=tid,
+                         responde_a=hilo["mensajes"][-1], marca="prueba")
+            reg["correo_prueba"] = f"enviado a {Config.CORREO_DESPACHOS} dentro del hilo, con PRUEBA en el cuerpo; etiquetas sin tocar"
     else:
         reg["haria"] = ["no enviar nada", "etiqueta INCONSISTENCIAS ENVIOS"]
     _registrar(reg)
