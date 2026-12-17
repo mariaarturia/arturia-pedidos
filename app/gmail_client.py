@@ -43,9 +43,10 @@ class Gmail:
                                               body={"addLabelIds": [i]}).execute()
 
     def pasar_a(self, thread_id, destino, desde):
-        """Cambia un hilo de una etiqueta que ya existe a otra que ya existe (no crea nada)."""
-        a, q = self.id_etiqueta(destino), self.id_etiqueta(desde)
-        body = {"addLabelIds": [a] if a else [], "removeLabelIds": [q] if q else []}
+        """Agrega la etiqueta destino (que ya existe; no se crea nada). NUNCA quita etiquetas de carpetas:
+        lo único que se retira, y solo si `desde` es INBOX, es la bandeja de entrada."""
+        a = self.id_etiqueta(destino)
+        body = {"addLabelIds": [a] if a else [], "removeLabelIds": ["INBOX"] if desde == "INBOX" else []}
         if body["addLabelIds"] or body["removeLabelIds"]:
             self.api.users().threads().modify(userId="me", id=thread_id, body=body).execute()
 
