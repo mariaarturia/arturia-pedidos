@@ -77,7 +77,10 @@ def procesar_hilo(gmail, thread_id: str):
                              '(subject:"Número de pedido" OR subject:"Nuevo pedido")', 10)
         if any(x < thread_id for x in otros if x != thread_id):
             _registrar({"hilo": thread_id, "pedido": numero, "accion": "duplicado", "modo": Config.MODO,
-                        "razon": "ya hay otro hilo más antiguo del mismo pedido; no se hace nada con este"})
+                        "razon": "ya hay otro hilo más antiguo del mismo pedido; en modo live pasa a PEDIDOS PAGINA"})
+            if Config.MODO == "live":
+                # sin escribirle al cliente: el pedido original ya está en proceso
+                gmail.pasar_a(thread_id, "PEDIDOS PAGINA", "INBOX")
             return
 
     texto = primero["texto"]
