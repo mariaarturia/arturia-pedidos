@@ -217,6 +217,11 @@ def ciclo3(gmail):
         return
     if not _ensayo["hecho"] and Config.EFFI_KEY and Config.ETAPA3 != "live":
         _ensayo["hecho"] = True
+        if Config.PRINTNODE_KEY:
+            try:
+                _registrar({"etapa": 3, "ensayo": "printnode", "impresoras": impresion.impresoras()})
+            except Exception as e:
+                _registrar({"etapa": 3, "ensayo": "printnode_error", "razon": repr(e)})
         try:
             ensayo()
         except Exception as e:
