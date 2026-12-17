@@ -330,6 +330,37 @@ def prueba_impresion():
     _registrar({"etapa": 3, "ensayo": "prueba_impresion", "impreso": hecho})
 
 
+def ensayo_flujo(gmail, pedido):
+    """SIMULACIÓN de todo el flujo con un pedido real ya existente (por ejemplo, uno ya despachado): valida la guía,
+    arma los 3 documentos y cuenta qué haría. NO imprime, NO envía, NO mueve ni etiqueta nada."""
+    hilos = gmail.buscar_versiones(f'from:{Config.CORREO_PEDIDOS} "{pedido}" newer_than:90d')
+    if not hilos:
+        _registrar({"etapa": 3, "ensayo": "flujo", "pedido": pedido, "razon": "no encontré el correo del pedido"})
+        return
+    tid = next(iter(hilos))
+    r = evaluar(gmail, gmail.hilo(tid), tid)
+    if not r:
+        return
+    reg, guia, wc, numero = r
+    reg.update(ensayo="flujo", modo="SIMULACION: no se imprimió, no se envió, no se movió nada")
+    if reg.get("accion") == "cerrar" and guia:
+        try:
+            a = len(_descargar_pdf(guia.get("url_sticker")))
+            b = len(wpdocs.etiqueta_pdf(numero))
+            c = len(wpdocs.garantia_pdf(numero))
+            reg["documentos"] = f"listos: etiqueta transportadora {a} B, etiqueta remitente {b} B, garantia {c} B"
+        except Exception as e:
+            reg["documentos"] = f"error: {repr(e)[:120]}"
+        reg["haria"] = ["imprimir etiqueta transportadora (TSC)", "imprimir etiqueta remitente/destinatario (TSC)",
+                        "imprimir garantia (impresora normal)",
+                        f"correo a {Config.CORREO_DESPACHOS} con pedido {numero}, {guia.get('transportadora')}, "
+                        f"{guia.get('destinatario')}, guia {guia.get('numero_guia')}",
+                        "etiqueta PRODUCTOS DESPACHADOS"]
+    else:
+        reg["haria"] = ["no enviar nada", "etiqueta INCONSISTENCIAS ENVIOS"]
+    _registrar(reg)
+
+
 _prueba = {"hecha": False}
 
 
@@ -342,6 +373,12 @@ def ciclo3(gmail):
             prueba_impresion()
         except Exception as e:
             _registrar({"etapa": 3, "ensayo": "prueba_impresion_error", "razon": repr(e)})
+    if os.environ.get("PRUEBA_FLUJO", "").strip().isdigit() and not _prueba.get("flujo"):
+        _prueba["flujo"] = True
+        try:
+            ensayo_flujo(gmail, os.environ["PRUEBA_FLUJO"].strip())
+        except Exception as e:
+            _registrar({"etapa": 3, "ensayo": "flujo_error", "razon": repr(e)[:200]})
     if not _ensayo["hecho"] and Config.EFFI_KEY and Config.ETAPA3 != "live":
         _ensayo["hecho"] = True
         if Config.PRINTNODE_KEY:
