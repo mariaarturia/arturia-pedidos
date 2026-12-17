@@ -374,6 +374,12 @@ def ensayo_flujo(gmail, pedido):
                         f"correo a {Config.CORREO_DESPACHOS} con pedido {numero}, {guia.get('transportadora')}, "
                         f"{guia.get('destinatario')}, guia {guia.get('numero_guia')}",
                         "etiqueta PRODUCTOS DESPACHADOS"]
+        dest = os.environ.get("PRUEBA_CORREO", "").strip()
+        if "@" in dest:  # correo de cierre de PRUEBA: solo a esta dirección, fuera del hilo del pedido, sin tocar etiquetas
+            cuerpo = (f"Pedido: #{numero}\nTransportadora: {guia.get('transportadora') or ''}\n"
+                      f"Cliente: {guia.get('destinatario') or ''}\nGuía: {guia.get('numero_guia')}\n\nImportaciones Arturia")
+            gmail.enviar(dest, f"PRUEBA - Despacho pedido #{numero}", cuerpo, marca="prueba")
+            reg["correo_prueba"] = "enviado solo a la dirección de prueba (no a despachos; hilo y etiquetas sin tocar)"
     else:
         reg["haria"] = ["no enviar nada", "etiqueta INCONSISTENCIAS ENVIOS"]
     _registrar(reg)
