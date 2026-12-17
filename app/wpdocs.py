@@ -46,21 +46,36 @@ ULTIMO = {"conversor": "", "paginas": 0}
 
 
 def html_a_pdf(html: str) -> bytes:
-    """Convierte la etiqueta (página web del plugin) a PDF de 4x4 pulgadas, márgenes predeterminados de Chrome (10 mm) y escala 90 %, como la imprime la bodega."""
-    from weasyprint import CSS, HTML
+    """Convierte la etiqueta (página web del plugin) a PDF de 4x4 pulgadas, igual que Chrome con escala 90 %:
+    se maqueta en una hoja de 4/0,9 pulgadas y se reduce a 4. Si aun así se pasara de una hoja, se agranda la hoja
+    de maquetación lo mínimo necesario (el contenido se encoge) hasta que quepa en UNA sola página."""
+    import io
+
+    from pypdf import PdfReader, PdfWriter
+    from weasyprint import HTML
     html = re.sub(r"(?is)<script.*?</script>", "", html)
     base = os.environ.get("WOO_URL", "").rstrip("/") + "/"
-    # el tamaño de la etiqueta se pone DENTRO de la página (al final del <head>) para que gane sobre el estilo propio del plugin
-    estilo = "<style>@page { size: 4in 4in; margin: 10mm } html { zoom: 0.9; width: 3.57in }</style>"
-    if re.search(r"(?i)</head>", html):
-        html = re.sub(r"(?i)</head>", lambda m: estilo + "</head>", html, count=1)
-    else:
-        html = estilo + html
-    css = CSS(string="@page { size: 4in 4in; margin: 10mm } html { zoom: 0.9; width: 3.57in }")
     ULTIMO["conversor"] = "weasyprint"
-    doc = HTML(string=html, base_url=base).render(stylesheets=[css])
+    lado = 4.0 / 0.9
+    while True:
+        estilo = "<style>@page { size: %.4fin %.4fin; margin: 0 }</style>" % (lado, lado)
+        if re.search(r"(?i)</head>", html):
+            doc_html = re.sub(r"(?i)</head>", lambda m: estilo + "</head>", html, count=1)
+        else:
+            doc_html = estilo + html
+        doc = HTML(string=doc_html, base_url=base).render()
+        if len(doc.pages) == 1 or lado > 7:
+            break
+        lado += 0.05
     ULTIMO["paginas"] = len(doc.pages)
-    return doc.write_pdf()
+    ULTIMO["lado"] = round(lado, 2)
+    lector, escritor = PdfReader(io.BytesIO(doc.write_pdf())), PdfWriter()
+    for pagina in lector.pages:
+        pagina.scale_by(4.0 / lado)
+        escritor.add_page(pagina)
+    salida = io.BytesIO()
+    escritor.write(salida)
+    return salida.getvalue()
 
 
 def etiqueta_pdf(pedido) -> bytes:
@@ -85,6 +100,7 @@ def diagnostico(pedidos):
             pdf = html_a_pdf(h)
             info["etiqueta_pdf_paginas"] = ULTIMO["paginas"]
             info["conversor"] = ULTIMO["conversor"]
+            info["lado_hoja"] = ULTIMO.get("lado")
         except Exception as e:
             info["etiqueta_error"] = repr(e)[:160]
         out[str(n)] = info
