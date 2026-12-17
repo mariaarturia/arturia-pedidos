@@ -41,6 +41,13 @@ def _resumen(o: dict) -> dict:
         "payment_method": o.get("payment_method"),
         "payment_method_title": o.get("payment_method_title"),
         "line_items": o.get("line_items") or [],
+        "shipping_lines": o.get("shipping_lines") or [],
+        "fee_lines": o.get("fee_lines") or [],
+        "discount_total": o.get("discount_total"),
+        "fecha_completa": o.get("date_created") or "",
+        # guía que el equipo escribe en WordPress (campo "Arturia Envíos")
+        "guia_wp": next((str(m.get("value")).strip() for m in (o.get("meta_data") or []) if m.get("key") == "_ae_tracking_number"), ""),
+        "transportadora_wp": next((str(m.get("value")).strip() for m in (o.get("meta_data") or []) if m.get("key") == "_ae_provider"), ""),
     }
 
 
