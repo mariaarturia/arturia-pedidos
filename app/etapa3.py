@@ -118,9 +118,40 @@ def procesar(gmail, thread_id):
     _registrar(reg)
 
 
+_ensayo = {"hecho": False}
+RE_PEDIDO = re.compile(r"(?<!\d)(22\d{4})(?!\d)")
+
+
+def ensayo():
+    """Una sola vez al arrancar: lee las últimas guías de Effi y las cruza con WooCommerce SIN tocar nada
+    (ni correos, ni etiquetas, ni impresoras). Sirve para comprobar la lectura con pedidos ya procesados."""
+    guias = _guias()
+    _registrar({"etapa": 3, "ensayo": "resumen", "guias_leidas": len(guias),
+                "campos_effi": sorted({r for r, _ in effi._planos(guias[0])})[:80] if guias else []})
+    for g in guias[:15]:
+        res = effi.resumen_guia(g)
+        nums = sorted({n for _, v in effi._planos(g) for n in RE_PEDIDO.findall(v)})
+        reg = {"etapa": 3, "ensayo": "guia", "guia": res.get("numero_guia"), "destinatario": res.get("destinatario"),
+               "transportadora": res.get("transportadora"), "pedidos_mencionados": nums}
+        if len(nums) == 1:
+            wc = woo.obtener_pedido(nums[0])
+            reg["pedido"] = nums[0]
+            reg["problemas"] = validar(wc, res, nums[0])
+            reg["resultado"] = "coincide" if not reg["problemas"] else "no coincide"
+        else:
+            reg["resultado"] = "no se pudo ligar a un solo pedido"
+        _registrar(reg)
+
+
 def ciclo3(gmail):
     if Config.ETAPA3 == "off":
         return
+    if not _ensayo["hecho"] and Config.EFFI_KEY and Config.ETAPA3 != "live":
+        _ensayo["hecho"] = True
+        try:
+            ensayo()
+        except Exception as e:
+            _registrar({"etapa": 3, "ensayo": "error", "razon": repr(e)})
     id_rs = gmail.etiquetas().get("REVISA SANDRA")
     if not id_rs:
         return
