@@ -40,7 +40,13 @@ class WP:
             "log": self.usuario, "pwd": self.clave, "wp-submit": "Log In",
             "redirect_to": f"{self.base}/wp-admin/", "testcookie": "1"})
         if not any(c.name.startswith("wordpress_logged_in") for c in self.s.cookies):
-            raise WPError(f"no se pudo iniciar sesión (status {r.status_code})")
+            t = r.text
+            titulo = re.search(r"<title[^>]*>(.*?)</title>", t, re.S | re.I)
+            err = re.search(r'id="login_error"[^>]*>(.*?)</div>', t, re.S | re.I)
+            limpiar = lambda x: re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", x or "")))[:160].strip()
+            raise WPError("no se pudo iniciar sesión: status %s, ruta %s, titulo '%s', mensaje '%s', captcha=%s" % (
+                r.status_code, urllib.parse.urlparse(r.url).path, limpiar(titulo.group(1) if titulo else ""),
+                limpiar(err.group(1) if err else ""), bool(re.search(r"captcha|turnstile|cf-challenge|g-recaptcha", t, re.I))))
 
     def get(self, url, **kw):
         u = urllib.parse.urlparse(url)
