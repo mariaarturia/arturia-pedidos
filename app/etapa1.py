@@ -71,6 +71,15 @@ def procesar_hilo(gmail, thread_id: str):
         return
     bot, _, cliente = clasificar(hilo)
 
+    if not bot and not cliente:
+        # regla: nunca dos hilos del mismo pedido. Si ya existe uno más antiguo, este no se toca ni se le escribe al cliente.
+        otros = gmail.buscar(f'from:{Config.CORREO_PEDIDOS} newer_than:{Config.DIAS_ATRAS + 5}d "{numero}" '
+                             '(subject:"Número de pedido" OR subject:"Nuevo pedido")', 10)
+        if any(x < thread_id for x in otros if x != thread_id):
+            _registrar({"hilo": thread_id, "pedido": numero, "accion": "duplicado", "modo": Config.MODO,
+                        "razon": "ya hay otro hilo más antiguo del mismo pedido; no se hace nada con este"})
+            return
+
     texto = primero["texto"]
     if cliente:
         texto += "\n\nRESPUESTA DEL CLIENTE:\n" + "\n\n".join(m["texto"][:3000] for m in cliente[-2:])
