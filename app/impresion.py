@@ -53,10 +53,66 @@ def pdf_pedido(wc: dict, numero_pedido: str, guia: dict) -> bytes:
     return buf.getvalue()
 
 
-def imprimir(pdf: bytes, impresora, titulo: str):
-    r = requests.post("https://api.printnode.com/printjobs", auth=(Config.PRINTNODE_KEY, ""), timeout=30, json={
-        "printerId": int(impresora), "title": titulo, "contentType": "pdf_base64",
-        "content": base64.b64encode(pdf).decode(), "source": "arturia-pedidos"})
+def cuadro_4x4(pdf: bytes) -> bytes:
+    """Deja cada página en una hoja de exactamente 4x4 pulgadas (un cuadrito de la TSC): la reduce sin deformarla
+    hasta que quepa entera y la centra. Así la guía de la transportadora (que puede ser más alta) no se parte."""
+    from pypdf import PageObject, PdfReader, PdfWriter, Transformation
+    lado = 288.0  # 4 pulgadas en puntos
+    lector, escritor = PdfReader(io.BytesIO(pdf)), PdfWriter()
+    for pag in lector.pages:
+        if pag.rotation:
+            pag.transfer_rotation_to_content()
+        x0, y0 = float(pag.mediabox.left), float(pag.mediabox.bottom)
+        w, h = float(pag.mediabox.width), float(pag.mediabox.height)
+        k = min(lado / w, lado / h)
+        nueva = PageObject.create_blank_page(width=lado, height=lado)
+        nueva.merge_transformed_page(pag, Transformation().translate(-x0, -y0).scale(k, k)
+                                     .translate((lado - w * k) / 2, (lado - h * k) / 2))
+        escritor.add_page(nueva)
+    salida = io.BytesIO()
+    escritor.write(salida)
+    return salida.getvalue()
+
+
+def papeles(impresora) -> dict:
+    """Tamaños de papel que la impresora ofrece en PrintNode (nombre -> [ancho, alto] en décimas de milímetro)."""
+    r = requests.get(f"https://api.printnode.com/printers/{int(impresora)}", auth=(Config.PRINTNODE_KEY, ""), timeout=30)
+    r.raise_for_status()
+    datos = r.json()
+    datos = datos[0] if isinstance(datos, list) and datos else datos
+    return (datos.get("capabilities") or {}).get("papers") or {}
+
+
+_PAPEL = {}
+
+
+def papel_cuadrado(impresora):
+    """Nombre del papel de 4x4 pulgadas (100x100 mm) que ofrece la impresora, o None si no lo tiene."""
+    clave = int(impresora)
+    if clave not in _PAPEL:
+        nombre = None
+        try:
+            for n, med in papeles(clave).items():
+                a, b = float(med[0]), float(med[1])
+                if any(abs(a - ref) <= 25 and abs(b - ref) <= 25 for ref in (1016.0, 1000.0)):
+                    nombre = n
+                    break
+        except Exception:
+            nombre = None
+        _PAPEL[clave] = nombre
+    return _PAPEL[clave]
+
+
+def imprimir(pdf: bytes, impresora, titulo: str, cuadro: bool = False):
+    """cuadro=True: etiquetas de la TSC; se ajusta a 4x4 y, si la impresora tiene ese papel, se pide ese papel sin estirar."""
+    trabajo = {"printerId": int(impresora), "title": titulo, "contentType": "pdf_base64", "source": "arturia-pedidos"}
+    if cuadro:
+        pdf = cuadro_4x4(pdf)
+        papel = papel_cuadrado(impresora)
+        if papel:
+            trabajo["options"] = {"paper": papel, "fit_to_page": False}
+    trabajo["content"] = base64.b64encode(pdf).decode()
+    r = requests.post("https://api.printnode.com/printjobs", auth=(Config.PRINTNODE_KEY, ""), timeout=30, json=trabajo)
     r.raise_for_status()
     return r.json()
 
