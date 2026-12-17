@@ -59,3 +59,11 @@ def imprimir(pdf: bytes, impresora, titulo: str):
         "content": base64.b64encode(pdf).decode(), "source": "arturia-pedidos"})
     r.raise_for_status()
     return r.json()
+
+
+def impresoras() -> list:
+    """Impresoras que PrintNode ve en la cuenta (id, nombre, estado, computador). Sirve para ver los números."""
+    r = requests.get("https://api.printnode.com/printers", auth=(Config.PRINTNODE_KEY, ""), timeout=30)
+    r.raise_for_status()
+    return [{"id": x.get("id"), "nombre": x.get("name"), "estado": x.get("state"),
+             "computador": (x.get("computer") or {}).get("name")} for x in r.json()]
