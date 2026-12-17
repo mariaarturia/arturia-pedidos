@@ -200,7 +200,7 @@ def procesar(gmail, thread_id):
                   f"Cliente: {guia.get('destinatario') or ''}\nGuía: {guia.get('numero_guia')}\n\nImportaciones Arturia")
         gmail.enviar(Config.CORREO_DESPACHOS, asunto, cuerpo, thread_id=thread_id,
                      responde_a=hilo["mensajes"][-1], marca="cierre")
-        gmail.pasar_a(thread_id, "PRODUCTOS DESPACHADOS", "REVISA SANDRA")
+        gmail.cerrar_revision(thread_id, "PRODUCTOS DESPACHADOS")  # despacho listo: se agrega DESPACHADOS y se quita solo REVISA SANDRA
         reg["cerrado"] = True
     _registrar(reg)
 
