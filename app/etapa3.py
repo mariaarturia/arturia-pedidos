@@ -213,6 +213,40 @@ def ensayo():
         _registrar(reg)
 
 
+def diag_documentos():
+    """Solo lectura: mira de dónde se bajarían los documentos reales (etiquetas de Effi y hoja del pedido de WooCommerce).
+    No imprime ni envía nada; registra tipo, tamaño y páginas de cada documento."""
+    import urllib.parse
+    import requests
+    guias = [g for g in _guias() if isinstance(g, dict) and g.get("guia")][:3]
+    for g in guias:
+        reg = {"etapa": 3, "ensayo": "documentos", "guia": g.get("guia"), "destinatario": g.get("nombre_destinatario")}
+        for campo in ("url_guia_transportadora", "url_sticker_transportadora"):
+            url = g.get(campo)
+            if not url:
+                reg[campo] = "vacío"
+                continue
+            u = urllib.parse.urlparse(str(url))
+            info = {"host": u.netloc, "ruta": u.path[:80], "con_parametros": bool(u.query)}
+            try:
+                h = {"Authorization": f"Bearer {Config.EFFI_KEY}"} if u.netloc.endswith("effi.com.co") else {}
+                r = requests.get(url, headers=h, timeout=30)
+                info.update(status=r.status_code, tipo=r.headers.get("content-type"), bytes=len(r.content),
+                            paginas=r.content.count(b"/Type /Page") - r.content.count(b"/Type /Pages"), pdf=r.content[:4] == b"%PDF")
+            except Exception as e:
+                info["error"] = repr(e)[:150]
+            reg[campo] = info
+        _registrar(reg)
+    # hoja del pedido: qué trae WooCommerce del pedido (solo nombres de campos, sin datos del cliente)
+    try:
+        r = woo._get("orders/223715")
+        o = r.json() if r.status_code == 200 else {}
+        _registrar({"etapa": 3, "ensayo": "woo_campos", "status": r.status_code, "campos": sorted(o.keys()),
+                    "meta_claves": sorted({m.get("key") for m in o.get("meta_data", [])})[:60]})
+    except Exception as e:
+        _registrar({"etapa": 3, "ensayo": "woo_campos_error", "razon": repr(e)[:150]})
+
+
 def prueba_impresion():
     """Imprime UNA vez una etiqueta y una hoja de pedido de PRUEBA (datos inventados) en las impresoras configuradas.
     Solo corre si en Render se pone PRUEBA_IMPRESION=si; sirve para probar PrintNode sin tocar pedidos reales."""
@@ -258,6 +292,10 @@ def ciclo3(gmail):
             ensayo()
         except Exception as e:
             _registrar({"etapa": 3, "ensayo": "error", "razon": repr(e)})
+        try:
+            diag_documentos()
+        except Exception as e:
+            _registrar({"etapa": 3, "ensayo": "documentos_error", "razon": repr(e)[:200]})
     id_rs = gmail.etiquetas().get("REVISA SANDRA")
     if not id_rs:
         return
