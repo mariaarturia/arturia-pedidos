@@ -1,4 +1,4 @@
-"""Etapa 1: gestiona cada pedido nuevo hasta poder confirmarlo: pide al cliente lo que falte, lee su respuesta y repite.
+"""Etapa 1: pedidos nuevos en ENVIOS -> confirmar / pedir datos / dejar para revisión humana.
 
 Modo sombra (MODO=shadow): NO envía correos ni mueve etiquetas de flujo. Solo registra qué haría
 en decisiones.jsonl y (opcional) marca el hilo con una etiqueta SOMBRA/... para que lo veas en Gmail.
@@ -17,7 +17,8 @@ log = logging.getLogger("etapa1")
 RUTA_LOG = "decisiones.jsonl"
 _vistos = {}   # hilo -> versión (historyId) ya evaluada en esta ejecución: no se relee si no cambió
 _errores = {}  # hilo -> intentos fallidos (a los 3 se deja de insistir)
-MAX_PEDIDOS_AL_CLIENTE = 3  # cuántas veces el sistema le pide algo al mismo cliente antes de dejarlo a una persona
+MAX_PEDIDOS_AL_CLIENTE = 1  # el sistema le pide información al cliente UNA sola vez; después lo atiende una persona
+_reintento = {}  # hilo -> cuándo volver a mirarlo (duplicados a la espera de que el original avance)
 RE_NUMERO = re.compile(r"(?:n[uú]mero de pedido|nuevo pedido)\s*:?\s*#?\s*(\d{4,8})", re.I)
 
 
@@ -49,6 +50,21 @@ def clasificar(hilo):
     return bot, humano, cliente
 
 
+def original_en_proceso(gmail, numero_original: str) -> bool:
+    """True si el hilo del pedido original ya lleva el proceso (ENVIOS, PAGO, REVISA SANDRA o PRODUCTOS DESPACHADOS)."""
+    e = gmail.etiquetas()
+    ids = {e.get(n) for n in ("ENVIOS", "PAGO", "REVISA SANDRA", "PRODUCTOS DESPACHADOS")} - {None}
+    otros = gmail.buscar(f'from:{Config.CORREO_PEDIDOS} newer_than:{Config.DIAS_ATRAS + 5}d "{numero_original}" '
+                         '(subject:"Número de pedido" OR subject:"Nuevo pedido")', 10)
+    for t in otros:
+        h = gmail.hilo(t)
+        if numero_de_pedido(h["mensajes"][0]["asunto"]) != str(numero_original):
+            continue
+        if any(ids & set(m["etiquetas"]) for m in h["mensajes"]):
+            return True
+    return False
+
+
 def debe_evaluar(gmail, hilo) -> bool:
     """Primera vez, o el cliente acaba de responder. Si ya se confirmó, una persona intervino o se espera al cliente: no."""
     bot, humano, cliente = clasificar(hilo)
@@ -78,12 +94,16 @@ def procesar_hilo(gmail, thread_id: str):
         # solo cuenta si el otro hilo es exactamente el mismo pedido (mismo número en su asunto), no por ser el mismo cliente
         iguales = [x for x in otros if x < thread_id and numero_de_pedido(gmail.hilo(x)["mensajes"][0]["asunto"]) == numero]
         if iguales:
+            en_proceso = any(any(set(gmail.etiquetas().get(n) for n in ("ENVIOS", "PAGO", "REVISA SANDRA", "PRODUCTOS DESPACHADOS"))
+                                 & set(m["etiquetas"]) for m in gmail.hilo(x)["mensajes"]) for x in iguales)
             _registrar({"hilo": thread_id, "pedido": numero, "accion": "duplicado", "modo": Config.MODO,
-                        "razon": "ya hay otro hilo más antiguo del mismo pedido; en modo live pasa a PEDIDOS PAGINA"})
-            if Config.MODO == "live":
-                # sin escribirle al cliente: el pedido original ya está en proceso
-                gmail.pasar_a(thread_id, "PEDIDOS PAGINA", "INBOX")
-            return
+                        "original_en_proceso": en_proceso,
+                        "razon": "ya hay otro hilo más antiguo del mismo pedido" +
+                                 ("; el original ya lleva el proceso: en modo live pasa a PEDIDOS PAGINA" if en_proceso
+                                  else "; el original aún no lleva el proceso: se deja en la bandeja de entrada")})
+            if Config.MODO == "live" and en_proceso:
+                gmail.pasar_a(thread_id, "PEDIDOS PAGINA", "INBOX")  # sin escribirle al cliente
+            return None if en_proceso else "reintentar"
 
     texto = primero["texto"]
     if cliente:
@@ -95,11 +115,15 @@ def procesar_hilo(gmail, thread_id: str):
         # misma compra montada con otro número: mismo cliente, dirección, productos y pago
         original = reglas.pedido_duplicado_de(wc, woo.pedidos_recientes(Config.DIAS_ATRAS + 5))
         if original:
+            en_proceso = original_en_proceso(gmail, original)
             _registrar({"hilo": thread_id, "pedido": numero, "accion": "duplicado", "modo": Config.MODO,
-                        "razon": f"misma compra que el pedido {original} (mismo cliente, dirección, productos y pago)"})
-            if Config.MODO == "live":
+                        "original_en_proceso": en_proceso,
+                        "razon": f"misma compra que el pedido {original} (mismo cliente, dirección, productos y pago)" +
+                                 ("; el original ya lleva el proceso: en modo live pasa a PEDIDOS PAGINA" if en_proceso
+                                  else "; el original aún no lleva el proceso: se deja en la bandeja de entrada")})
+            if Config.MODO == "live" and en_proceso:
                 gmail.pasar_a(thread_id, "PEDIDOS PAGINA", "INBOX")
-            return
+            return None if en_proceso else "reintentar"
     fecha = datetime.fromtimestamp(primero["fecha_ms"] / 1000, tz=timezone.utc).astimezone(TZ).date()
 
     comprobante = None
@@ -153,10 +177,9 @@ def procesar_hilo(gmail, thread_id: str):
         asunto_hilo = primero["asunto"] if primero["asunto"].lower().startswith("re:") else "Re: " + primero["asunto"]
         # La respuesta queda en el mismo hilo, dirigida solo al cliente y marcada como del sistema.
         gmail.enviar(email, asunto_hilo, cuerpo, thread_id=thread_id, responde_a=ultimo, marca=d.accion)
-        gmail.poner_etiqueta(thread_id, "ENVIOS")
-    elif d.accion == "revision_humana":
-        # solo la etiqueta ENVIOS (ya existe): sin respuesta del sistema, una persona lo atiende
-        gmail.poner_etiqueta(thread_id, "ENVIOS")
+        if d.accion == "confirmar":
+            gmail.poner_etiqueta(thread_id, "ENVIOS")  # solo el pedido confirmado pasa a ENVIOS; los demás esperan al cliente en la bandeja
+    # revision_humana: no se toca (ni respuesta ni etiqueta); queda en la bandeja de entrada para una persona
     _registrar(reg)
 
 
@@ -173,11 +196,14 @@ def ciclo(gmail):
     hilos.update(gmail.buscar_versiones(
         f"label:envios newer_than:{Config.DIAS_ATRAS + 3}d -from:{Config.DOMINIO_INTERNO} {ya_movidos}"))
     for tid, version in hilos.items():
-        if _vistos.get(tid) == version or _errores.get(tid, 0) >= 3:
+        if _vistos.get(tid) == version or _errores.get(tid, 0) >= 3 or _reintento.get(tid, 0) > time.time():
             continue
         try:
-            procesar_hilo(gmail, tid)
-            _vistos[tid] = version
+            if procesar_hilo(gmail, tid) == "reintentar":
+                _reintento[tid] = time.time() + 600   # duplicado a la espera: se vuelve a mirar en 10 minutos
+            else:
+                _reintento.pop(tid, None)
+                _vistos[tid] = version
         except Exception as e:  # un pedido con error no debe frenar a los demás
             if "rateLimitExceeded" in repr(e) or "HttpError 429" in repr(e):
                 log.warning("Gmail pidió bajar el ritmo: se espera 1 minuto y se reintenta en el próximo ciclo")
