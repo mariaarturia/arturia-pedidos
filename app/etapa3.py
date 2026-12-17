@@ -148,6 +148,10 @@ def procesar(gmail, thread_id):
         return
     if any(m.get("bot") == "cierre" for m in hilo["mensajes"]):
         return
+    # prueba controlada en vivo: si ETAPA3_SOLO trae números de pedido, en live solo se toca ese pedido
+    solo = {x.strip() for x in os.environ.get("ETAPA3_SOLO", "").split(",") if x.strip()}
+    if Config.ETAPA3 == "live" and solo and str(numero_de_pedido(primero["asunto"])) not in solo:
+        return
     r = evaluar(gmail, hilo, thread_id)
     if not r:
         return
