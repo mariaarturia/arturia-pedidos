@@ -300,6 +300,17 @@ def prueba_impresion():
     if not (Config.PRINTNODE_KEY and (Config.PRINTER_ETIQUETA or Config.PRINTER_PEDIDO)):
         _registrar({"etapa": 3, "ensayo": "prueba_impresion", "razon": "falta PRINTNODE_KEY o el número de impresora"})
         return
+    ped = os.environ.get("PRUEBA_PEDIDO", "").strip()
+    if ped.isdigit():  # prueba con los documentos ORIGINALES de un pedido ya despachado (solo se imprimen, no se envía nada)
+        hecho = []
+        if Config.PRINTER_ETIQUETA:
+            impresion.imprimir(wpdocs.etiqueta_pdf(ped), Config.PRINTER_ETIQUETA, f"PRUEBA original etiqueta {ped}")
+            hecho.append("etiqueta original")
+        if Config.PRINTER_PEDIDO:
+            impresion.imprimir(wpdocs.garantia_pdf(ped), Config.PRINTER_PEDIDO, f"PRUEBA original garantia {ped}")
+            hecho.append("garantia original")
+        _registrar({"etapa": 3, "ensayo": "prueba_impresion_original", "pedido": ped, "impreso": hecho})
+        return
     wc = {"id": 999999, "total": 100000.0, "status": "processing", "payment_method_title": "PRUEBA",
           "shipping": {"first_name": "PRUEBA", "last_name": "NO ENVIAR", "address_1": "Calle 1 # 2 - 3",
                        "city": "Bogotá", "state": "Cundinamarca", "phone": "3000000000"},
