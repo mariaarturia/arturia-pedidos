@@ -253,6 +253,34 @@ def diag_documentos():
             _registrar({"etapa": 3, "ensayo": "woo_guia_error", "pedido": num, "razon": repr(e)[:150]})
 
 
+def diag_wp(numero=223588):
+    """Prueba de SOLO LECTURA de los documentos de WordPress. No imprime nada y no cambia nada.
+    La Garantía solo se descarga si ya existe (así no se crea ningún documento nuevo)."""
+    if not (os.environ.get("WP_USUARIO") and os.environ.get("WP_CLAVE")):
+        return
+    from . import wpdocs
+    reg = {"etapa": 3, "ensayo": "wp_docs", "pedido": numero}
+    try:
+        wp = wpdocs.WP()
+        reg["sesion"] = "ok"
+        e = wp.enlaces(numero)
+        reg["enlaces"] = {"garantia": bool(e["garantia"]), "garantia_existe": e["garantia_existe"], "etiqueta": bool(e["etiqueta"])}
+        if e["garantia"] and e["garantia_existe"]:
+            r = wp.get(e["garantia"])
+            reg["garantia_pdf"] = {"status": r.status_code, "bytes": len(r.content), "pdf": r.content[:4] == b"%PDF",
+                                   "paginas": wpdocs.paginas_pdf(r.content)}
+        if e["etiqueta"]:
+            r = wp.get(e["etiqueta"])
+            t = r.text
+            reg["etiqueta_html"] = {"status": r.status_code, "bytes": len(t), "tipo": r.headers.get("content-type"),
+                                    "tiene_remitente": "Remitente" in t, "tiene_destinatario": "Destinatario" in t,
+                                    "tiene_pedido_no": "Pedido" in t}
+        reg["accesos"] = wp.accesos
+    except Exception as ex:
+        reg["error"] = repr(ex)[:200]
+    _registrar(reg)
+
+
 def prueba_impresion():
     """Imprime UNA vez una etiqueta y una hoja de pedido de PRUEBA (datos inventados) en las impresoras configuradas.
     Solo corre si en Render se pone PRUEBA_IMPRESION=si; sirve para probar PrintNode sin tocar pedidos reales."""
@@ -302,6 +330,10 @@ def ciclo3(gmail):
             diag_documentos()
         except Exception as e:
             _registrar({"etapa": 3, "ensayo": "documentos_error", "razon": repr(e)[:200]})
+        try:
+            diag_wp()
+        except Exception as e:
+            _registrar({"etapa": 3, "ensayo": "wp_docs_error", "razon": repr(e)[:200]})
     id_rs = gmail.etiquetas().get("REVISA SANDRA")
     if not id_rs:
         return
