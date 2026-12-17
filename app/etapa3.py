@@ -156,8 +156,8 @@ def procesar(gmail, thread_id):
         if reg.get("accion") == "cerrar" and guia:  # ensayo: ¿se podrían armar los 3 documentos? (no imprime nada)
             try:
                 _descargar_pdf(guia.get("url_sticker"))
-                documentos.pdf_etiqueta_envio(wc, numero)
-                documentos.pdf_garantia(wc, numero)
+                wpdocs.etiqueta_pdf(numero)
+                wpdocs.garantia_pdf(numero)
                 reg["documentos"] = "listos (no se imprimió: modo prueba)"
             except Exception as e:
                 reg["documentos"] = f"error: {repr(e)[:120]}"
@@ -177,8 +177,8 @@ def procesar(gmail, thread_id):
             return
         try:  # primero se arman las tres piezas; si alguna falla, no se imprime NINGUNA
             sticker = _descargar_pdf(guia.get("url_sticker"))
-            pdf_envio = documentos.pdf_etiqueta_envio(wc, numero)
-            pdf_gar = documentos.pdf_garantia(wc, numero)
+            pdf_envio = wpdocs.etiqueta_pdf(numero)
+            pdf_gar = wpdocs.garantia_pdf(numero)
         except Exception as e:
             reg.update(accion="inconsistencia", razon=f"no se pudieron preparar los documentos: {repr(e)[:150]}")
             _registrar(reg)
