@@ -9,9 +9,21 @@ from .config import Config
 _cache = {"t": 0, "datos": []}
 
 
-def obtener_pedido(numero: str) -> dict | None:
+def _get(ruta: str, **kw):
+    """GET a la tienda con reintentos: la web a veces tarda más de 30 s en responder."""
     url, key, secret = Config.woo()
-    r = requests.get(f"{url}/wp-json/wc/v3/orders/{numero}", auth=(key, secret), timeout=20)
+    ultimo = None
+    for intento in range(3):
+        try:
+            return requests.get(f"{url}/wp-json/wc/v3/{ruta}", auth=(key, secret), timeout=60, **kw)
+        except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as e:
+            ultimo = e
+            time.sleep(5 * (intento + 1))
+    raise ultimo
+
+
+def obtener_pedido(numero: str) -> dict | None:
+    r = _get(f"orders/{numero}")
     if r.status_code == 404:
         return None
     r.raise_for_status()
@@ -36,12 +48,10 @@ def pedidos_recientes(dias: int = 7) -> list:
     """Pedidos de los últimos días (una consulta cada 2 minutos para todo el sistema)."""
     if time.time() - _cache["t"] < 120 and _cache["datos"]:
         return _cache["datos"]
-    url, key, secret = Config.woo()
     desde = (datetime.now(timezone.utc) - timedelta(days=dias)).strftime("%Y-%m-%dT%H:%M:%S")
     salida, pagina = [], 1
     while pagina <= 10:
-        r = requests.get(f"{url}/wp-json/wc/v3/orders", auth=(key, secret), timeout=30,
-                         params={"after": desde, "per_page": 100, "page": pagina, "orderby": "id", "order": "asc"})
+        r = _get("orders", params={"after": desde, "per_page": 100, "page": pagina, "orderby": "id", "order": "asc"})
         r.raise_for_status()
         lote = r.json()
         salida += [_resumen(o) for o in lote]
