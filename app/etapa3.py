@@ -182,7 +182,7 @@ def procesar(gmail, thread_id):
         try:  # primero se arman las tres piezas; si alguna falla, no se imprime NINGUNA
             sticker = _descargar_pdf(guia.get("url_sticker"))
             pdf_envio = wpdocs.etiqueta_pdf(numero)
-            pdf_gar = wpdocs.garantia_pdf(numero)
+            pdf_gar = wpdocs.garantia_pdf(numero, crear=True)
         except Exception as e:
             reg.update(accion="inconsistencia", razon=f"no se pudieron preparar los documentos: {repr(e)[:150]}")
             _registrar(reg)
