@@ -391,16 +391,30 @@ def ensayo_flujo(gmail, pedido):
 _prueba = {"hecha": False}
 
 
+def _en_ventana(valor) -> bool:
+    """Las pruebas con impresión/correo solo se disparan si la hora de PRUEBA_HORA (formato HH:MM, hora de Colombia)
+    acaba de llegar (ventana de 10 minutos). Así un reinicio posterior de Render NUNCA repite una prueba."""
+    m = re.fullmatch(r"(\d{1,2}):(\d{2})", (valor or "").strip())
+    if not m:
+        return False
+    ahora = datetime.now(TZ)
+    try:
+        ini = ahora.replace(hour=int(m.group(1)), minute=int(m.group(2)), second=0, microsecond=0)
+    except ValueError:
+        return False
+    return 0 <= (ahora - ini).total_seconds() < 600
+
+
 def ciclo3(gmail):
     if Config.ETAPA3 == "off":
         return
-    if os.environ.get("PRUEBA_IMPRESION", "").lower() in ("si", "sí", "1", "true") and not _prueba["hecha"]:
+    if _en_ventana(os.environ.get("PRUEBA_HORA")) and not _prueba["hecha"]:
         _prueba["hecha"] = True
         try:
             prueba_impresion()
         except Exception as e:
             _registrar({"etapa": 3, "ensayo": "prueba_impresion_error", "razon": repr(e)})
-    if os.environ.get("PRUEBA_FLUJO", "").strip().isdigit() and not _prueba.get("flujo"):
+    if _en_ventana(os.environ.get("PRUEBA_HORA")) and os.environ.get("PRUEBA_FLUJO", "").strip().isdigit() and not _prueba.get("flujo"):
         _prueba["flujo"] = True
         try:
             ensayo_flujo(gmail, os.environ["PRUEBA_FLUJO"].strip())
