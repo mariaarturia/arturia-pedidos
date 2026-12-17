@@ -171,3 +171,24 @@ def decidir(pedido: dict, woo: dict | None, comprobante: dict | None,
 
 # Acciones que escriben al cliente (el resto no le escribe)
 ACCIONES_CLIENTE = {"confirmar", "pedir_datos", "pedir_comprobante", "pedir_ciudad", "pedir_legible", "pedir_aclaracion"}
+
+
+def huella(wc: dict) -> tuple:
+    """Lo que hace 'la misma compra': cliente, dirección de envío, productos y forma de pago."""
+    e = wc.get("shipping") or {}
+    f = wc.get("billing") or {}
+    nombre = norm(f"{e.get('first_name', '')} {e.get('last_name', '')}") or norm(f"{f.get('first_name', '')} {f.get('last_name', '')}")
+    direccion = norm(f"{e.get('address_1', '')} {e.get('address_2', '')} {e.get('city', '')}")
+    productos = tuple(sorted((it.get("product_id"), it.get("variation_id"), it.get("quantity")) for it in wc.get("line_items") or []))
+    return (nombre, direccion, productos, norm(wc.get("payment_method")), round(float(wc.get("total") or 0)))
+
+
+def pedido_duplicado_de(wc: dict, otros: list):
+    """Número del pedido más antiguo que es la misma compra (mismo cliente, dirección, productos y pago), o None."""
+    if not wc or not huella(wc)[0] or not huella(wc)[1]:
+        return None
+    mia = huella(wc)
+    for o in otros:
+        if o["id"] < wc["id"] and norm(o.get("status")) not in ESTADOS_NO_PROCESAR and huella(o) == mia:
+            return o["id"]
+    return None
