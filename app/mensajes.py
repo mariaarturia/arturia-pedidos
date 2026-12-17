@@ -7,22 +7,18 @@ PIE = "Gracias por preferirnos. Recuerde nuestra página www.importacionesarturi
 
 def confirmar_pedido(nombre, numero, ahora=None):
     asunto = f"Recibimos su pedido #{numero} - Importaciones Arturia"
-    cuerpo = f"""{saludo(ahora)}, {primer_nombre(nombre)}:
+    cuerpo = f"""{saludo(ahora)}.
 
-Recibimos su pedido #{numero}.
+Recibimos su pedido.
 
-DESPACHO
-Si su pago fue realizado antes de las 3:00 pm, el pedido se despacha hoy mismo; de lo contrario, se envía el siguiente día hábil. Los fines de semana y festivos no se hacen envíos, porque la transportadora no realiza recogidas.
+El tiempo de entrega ofrecido por la transportadora es de 1 a 2 días hábiles para ciudades principales. Debe considerar que, para municipios, pueblos o ciudades pequeñas, puede demorar más. En caso de algún retraso, se debe validar con el número de guía directamente con la transportadora, en su línea telefónica, ya que ellos son los únicos que pueden brindar información, puesto que Arturia no brinda servicio de transporte y, por ende, la responsabilidad es solo de la transportadora.
 
-NÚMERO DE GUÍA
-Se enviará al día siguiente antes de la 1:00 pm, únicamente a este correo. Por ningún otro medio se dará esta información.
+Si realizó el pago antes de las 3:00 p. m., se despacha hoy mismo; en caso contrario, se envía al día siguiente. El número de guía será enviado al día siguiente, antes de la 1:00 p. m., a su correo. Los fines de semana y festivos no se hacen envíos, ya que la transportadora no realiza recogidas. El número de guía será enviado únicamente al correo; por ningún otro medio se dará información.
 
-TIEMPO DE ENTREGA
-El tiempo ofrecido por la transportadora es de 1 a 2 días hábiles para ciudades principales. Para municipios, pueblos o ciudades pequeñas puede tardar más. En caso de retraso, debe consultarlo con la transportadora usando su número de guía, en su línea telefónica, ya que son los únicos que pueden brindar esa información: Arturia no presta servicio de transporte y la responsabilidad del traslado es de la transportadora.
+Gracias por preferirnos. Recuerde nuestra página www.importacionesarturia.com
 
-{PIE}
-
-{FIRMA}
+Cordialmente,
+Importaciones Arturia
 """
     return asunto, cuerpo
 
