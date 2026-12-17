@@ -25,8 +25,21 @@ def estado() -> dict:
     return {"status": r.status_code, **(r.json() if r.status_code == 200 else {"mensaje": r.text[:120]})}
 
 
-def garantia_pdf(pedido) -> bytes:
+def _crear_garantia(pedido) -> dict:
+    """Única escritura: crea la hoja de Garantía (igual que el botón de WordPress) si aún no existe."""
+    r = requests.post(_base() + "/garantia/crear", params={"pedido": pedido}, timeout=60,
+                      headers={"X-Arturia-Clave": os.environ.get("WP_DOCS_CLAVE", "")})
+    if r.status_code != 200:
+        raise RuntimeError(f"crear garantia {r.status_code}: {r.text[:120]}")
+    return r.json()
+
+
+def garantia_pdf(pedido, crear=False) -> bytes:
+    """crear=True solo en modo real: si la hoja no existe, se crea una vez y se vuelve a pedir."""
     r = _get("/garantia", pedido=pedido)
+    if r.status_code == 409 and crear and "no_existe" in r.text:
+        _crear_garantia(pedido)
+        r = _get("/garantia", pedido=pedido)
     if r.status_code != 200:
         raise RuntimeError(f"garantia {r.status_code}: {r.text[:120]}")
     pdf = base64.b64decode(r.json()["pdf_base64"])
