@@ -11,7 +11,7 @@ import re
 import time
 from datetime import datetime, timezone
 
-from . import documentos, effi, impresion, reglas, woo
+from . import documentos, effi, impresion, reglas, woo, wpdocs
 from .config import Config
 from .etapa1 import _registrar, numero_de_pedido
 from .reglas import TZ, norm
@@ -346,6 +346,11 @@ def ciclo3(gmail):
             diag_documentos()
         except Exception as e:
             _registrar({"etapa": 3, "ensayo": "documentos_error", "razon": repr(e)[:200]})
+        if wpdocs.disponible():
+            try:
+                _registrar({"etapa": 3, "ensayo": "wp_docs", **wpdocs.diagnostico([223316, 223588, 223587])})
+            except Exception as e:
+                _registrar({"etapa": 3, "ensayo": "wp_docs_error", "razon": repr(e)[:200]})
     id_rs = gmail.etiquetas().get("REVISA SANDRA")
     if not id_rs:
         return
