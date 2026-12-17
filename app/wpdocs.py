@@ -71,8 +71,8 @@ def html_a_pdf(html: str) -> bytes:
     ULTIMO["lado"] = round(lado, 2)
     lector, escritor = PdfReader(io.BytesIO(doc.write_pdf())), PdfWriter()
     for pagina in lector.pages:
-        pagina.scale_by(4.0 / lado)
-        escritor.add_page(pagina)
+        nueva = escritor.add_page(pagina)
+        nueva.scale_by(4.0 / lado)
     salida = io.BytesIO()
     escritor.write(salida)
     return salida.getvalue()
