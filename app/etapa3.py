@@ -13,8 +13,20 @@ from datetime import datetime, timezone
 
 from . import documentos, effi, impresion, reglas, woo, wpdocs
 from .config import Config
-from .etapa1 import _registrar, numero_de_pedido
+from .etapa1 import _registrar, numero_de_pedido as _numero_etapa1
 from .reglas import TZ, norm
+
+
+_RE_PEDIDO_N = re.compile(r"pedido\s*n\s*[.\u00ba\u00b0o]*\s*[:#]?\s*(\d{4,8})", re.I)
+
+
+def numero_de_pedido(asunto: str):
+    """Número de pedido del asunto: "Nuevo pedido #N", "Número de pedido: N" o "Pedido n.º N"."""
+    n = _numero_etapa1(asunto)
+    if n:
+        return n
+    m = _RE_PEDIDO_N.search(asunto or "")
+    return m.group(1) if m else None
 
 log = logging.getLogger("etapa3")
 _hechos = {}    # hilo -> versión ya evaluada
