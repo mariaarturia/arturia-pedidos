@@ -486,6 +486,43 @@ def _en_ventana(valor) -> bool:
     return 0 <= (ahora - ini).total_seconds() < 600
 
 
+_reimpresion = {"hecha": False}
+
+
+def reimprimir_tsc():
+    """Reimpresión puntual SOLO de las etiquetas de la TSC (guía de la transportadora + etiqueta remitente/destinatario)
+    de los pedidos de REIMPRIMIR_TSC (números separados por coma). No manda correos, no toca etiquetas de Gmail
+    ni imprime la Garantía. Se dispara una sola vez, dentro de los 10 minutos que empiezan en REIMPRIMIR_HORA."""
+    pedidos = [x.strip() for x in os.environ.get("REIMPRIMIR_TSC", "").split(",") if x.strip().isdigit()]
+    if not pedidos or not (Config.PRINTNODE_KEY and Config.PRINTER_ETIQUETA and Config.EFFI_KEY):
+        _registrar({"etapa": 3, "reimpresion": "no_configurada", "pedidos": pedidos})
+        return
+    for numero in pedidos:
+        reg = {"etapa": 3, "reimpresion": numero}
+        try:
+            wc = woo.obtener_pedido(numero)
+            if wc and wc.get("guia_wp"):
+                gw = effi.solo_digitos(wc["guia_wp"])
+                cand = [g for g in _guias() if effi.solo_digitos(effi.resumen_guia(g).get("numero_guia")) == gw]
+            else:
+                e = (wc or {}).get("shipping") or {}
+                nombre = f"{e.get('first_name', '')} {e.get('last_name', '')}".strip()
+                cand = afinar(effi.buscar_guia(_guias(), numero, nombre), wc)
+            if len(cand) != 1:
+                reg["resultado"] = f"omitido: {len(cand)} guías encontradas en Effi"
+                _registrar(reg)
+                continue
+            guia = effi.resumen_guia(cand[0])
+            sticker = _descargar_pdf(guia.get("url_sticker"))
+            pdf_envio = wpdocs.etiqueta_pdf(numero)  # si algo falla antes de imprimir, no sale NINGUNA de este pedido
+            impresion.imprimir(sticker, Config.PRINTER_ETIQUETA, f"Reimpresion guia {numero}", cuadro=True)
+            impresion.imprimir(pdf_envio, Config.PRINTER_ETIQUETA, f"Reimpresion etiqueta {numero}", cuadro=True)
+            reg["resultado"] = "impresas las 2 etiquetas en la TSC"
+        except Exception as e:
+            reg["resultado"] = f"error: {repr(e)[:150]}"
+        _registrar(reg)
+
+
 def ciclo3(gmail):
     if Config.ETAPA3 == "off":
         return
@@ -501,6 +538,12 @@ def ciclo3(gmail):
             ensayo_flujo(gmail, os.environ["PRUEBA_FLUJO"].strip())
         except Exception as e:
             _registrar({"etapa": 3, "ensayo": "flujo_error", "razon": repr(e)[:200]})
+    if _en_ventana(os.environ.get("REIMPRIMIR_HORA")) and not _reimpresion["hecha"]:
+        _reimpresion["hecha"] = True
+        try:
+            reimprimir_tsc()
+        except Exception as e:
+            _registrar({"etapa": 3, "reimpresion": "error", "razon": repr(e)[:200]})
     if not _ensayo["hecho"] and Config.EFFI_KEY and Config.ETAPA3 != "live":
         _ensayo["hecho"] = True
         if Config.PRINTNODE_KEY:
