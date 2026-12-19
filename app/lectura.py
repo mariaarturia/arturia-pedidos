@@ -37,6 +37,11 @@ def _json(texto: str):
     return json.loads(m.group(0))
 
 
+def _texto(r) -> str:
+    """Texto de la respuesta: toma los bloques de tipo texto (puede venir antes un bloque de razonamiento)."""
+    return "".join(getattr(b, "text", "") or "" for b in r.content if getattr(b, "type", "") == "text")
+
+
 def _cliente():
     import anthropic  # import perezoso: las pruebas no lo necesitan
     return anthropic.Anthropic()
@@ -44,9 +49,9 @@ def _cliente():
 
 def extraer_pedido(texto_correo: str) -> dict:
     r = _cliente().messages.create(
-        model=Config.MODELO, max_tokens=1200,
+        model=Config.MODELO, max_tokens=4000,
         messages=[{"role": "user", "content": f"{PROMPT_PEDIDO}\n\nCORREO:\n{texto_correo[:12000]}"}])
-    return _json(r.content[0].text)
+    return _json(_texto(r))
 
 
 def leer_comprobante(contenido: bytes, mime: str) -> dict:
@@ -54,16 +59,16 @@ def leer_comprobante(contenido: bytes, mime: str) -> dict:
     tipo = "document" if mime == "application/pdf" else "image"
     bloque = {"type": tipo, "source": {"type": "base64", "media_type": mime, "data": b64}}
     r = _cliente().messages.create(
-        model=Config.MODELO, max_tokens=800,
+        model=Config.MODELO, max_tokens=4000,
         messages=[{"role": "user", "content": [bloque, {"type": "text", "text": PROMPT_COMPROBANTE}]}])
-    return _json(r.content[0].text)
+    return _json(_texto(r))
 
 
 def aporta_dato(respuesta_cliente: str, faltantes_texto: str) -> bool:
     """¿El cliente respondió con el dato que se le pidió?"""
     r = _cliente().messages.create(
-        model=Config.MODELO, max_tokens=100,
+        model=Config.MODELO, max_tokens=1000,
         messages=[{"role": "user", "content":
                    f"Se le pidió a un cliente: {faltantes_texto}.\nSu respuesta fue:\n{respuesta_cliente[:3000]}\n\n"
                    'Responde SOLO un JSON: {"aporta": true|false}. true únicamente si da ese dato concreto.'}])
-    return bool(_json(r.content[0].text).get("aporta"))
+    return bool(_json(_texto(r)).get("aporta"))
