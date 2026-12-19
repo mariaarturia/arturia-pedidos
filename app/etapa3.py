@@ -217,10 +217,16 @@ def _marcar_inconsistencia(gmail, thread_id):
         gmail.pasar_a(thread_id, "INCONSISTENCIAS ENVIOS", "REVISA SANDRA")
 
 
+def _remitente_valido(de: str) -> bool:
+    de = (de or "").lower()
+    return de == Config.CORREO_PEDIDOS or de.endswith("@importacionesarturia.com")
+
+
 def procesar(gmail, thread_id):
     hilo = gmail.hilo(thread_id)
     primero = hilo["mensajes"][0]
-    if primero["de"] != Config.CORREO_PEDIDOS or not numero_de_pedido(primero["asunto"]):
+    # el hilo puede empezar con el aviso "Nuevo pedido" de la tienda o con un correo del equipo ("PAGO Número de pedido: N")
+    if not _remitente_valido(primero["de"]) or not numero_de_pedido(primero["asunto"]):
         return
     if any(m.get("bot") == "cierre" for m in hilo["mensajes"]):
         return
@@ -571,7 +577,7 @@ def ciclo3(gmail):
     if not id_rs:
         return
     # ojo: REVISA SANDRA tiene subcarpetas (PENDIENTES SANDRA...) que son otros trabajos: se exige la etiqueta exacta
-    hilos = gmail.buscar_versiones(f'label:"revisa sandra" from:{Config.CORREO_PEDIDOS} newer_than:{Config.DIAS_ATRAS + 5}d '
+    hilos = gmail.buscar_versiones(f'label:"revisa sandra" (from:{Config.CORREO_PEDIDOS} OR from:me) newer_than:{Config.DIAS_ATRAS + 5}d '
                                    "-label:productos-despachados -label:inconsistencias-envios")
     for tid, version in hilos.items():
         if _hechos.get(tid) == version or _errores.get(tid, 0) >= 3:
