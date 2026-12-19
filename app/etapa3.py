@@ -144,6 +144,8 @@ def validar_pagos(gmail, hilo, wc, reg):
                     _cache_comprobantes[clave] = {"legible": False, "error": repr(e)[:80]}
             leidos_total += 1
             c = _cache_comprobantes[clave]
+            reg.setdefault("lecturas", []).append({k: (c.get(k) if k != "error" else str(c.get(k))[:80])
+                                                    for k in ("legible", "valor", "medio", "fecha", "error") if k in c})
             if not c.get("legible") or not c.get("valor"):
                 continue
             ref = c.get("referencia") or f"{c.get('valor')}-{c.get('fecha')}-{c.get('origen')}"
