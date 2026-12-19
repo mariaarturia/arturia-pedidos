@@ -88,6 +88,10 @@ class Gmail:
         mime = parte.get("mimeType", "")
         cuerpo = parte.get("body", {})
         if parte.get("filename") and (cuerpo.get("attachmentId") or cuerpo.get("data")):
+            if mime in ("application/octet-stream", "binary/octet-stream", ""):  # el tipo real se deduce de la extensión
+                ext = parte["filename"].lower().rsplit(".", 1)[-1]
+                mime = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "webp": "image/webp",
+                        "gif": "image/gif", "pdf": "application/pdf"}.get(ext, mime)
             if mime.startswith("image/") or mime == "application/pdf":
                 adjuntos.append({"mensaje": msg_id, "nombre": parte["filename"], "mime": mime,
                                  "attachment_id": cuerpo.get("attachmentId"), "data": cuerpo.get("data")})
