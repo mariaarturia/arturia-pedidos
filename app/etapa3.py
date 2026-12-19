@@ -194,6 +194,15 @@ def evaluar(gmail, hilo, thread_id):
     return reg, guia, wc, numero
 
 
+def lista_productos(wc):
+    """Texto 'cantidad x producto (SKU)' por cada línea del pedido, para sacar el inventario."""
+    filas = []
+    for it in (wc or {}).get("line_items") or []:
+        sku = f" (SKU {it['sku']})" if it.get("sku") else ""
+        filas.append(f"- {it.get('quantity', 1)} x {it.get('name', '')}{sku}")
+    return "\n".join(filas) or "- (sin productos en el pedido)"
+
+
 def _marcar_inconsistencia(gmail, thread_id):
     """Por ahora NO se mueve nada cuando algo no coincide: el hilo se queda en REVISA SANDRA y solo se registra en el log.
     Para volver a marcarlos con INCONSISTENCIAS ENVIOS: variable ETAPA3_MARCAR = si."""
@@ -257,7 +266,8 @@ def procesar(gmail, thread_id):
     if "cierre" in Config.ETAPA3_PASOS:
         asunto = f"Despacho pedido #{numero}"
         cuerpo = (f"Pedido: #{numero}\nTransportadora: {guia.get('transportadora') or ''}\n"
-                  f"Cliente: {guia.get('destinatario') or ''}\nGuía: {guia.get('numero_guia')}\n\nImportaciones Arturia")
+                  f"Cliente: {guia.get('destinatario') or ''}\nGuía: {guia.get('numero_guia')}\n\n"
+                  f"PRODUCTOS PARA SACAR DE INVENTARIO:\n{lista_productos(wc)}\n\nImportaciones Arturia")
         gmail.enviar(Config.CORREO_DESPACHOS, asunto, cuerpo, thread_id=thread_id,
                      responde_a=hilo["mensajes"][-1], marca="cierre")
         gmail.cerrar_revision(thread_id, "PRODUCTOS DESPACHADOS")  # despacho listo: se agrega DESPACHADOS y se quita solo REVISA SANDRA
