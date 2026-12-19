@@ -129,6 +129,10 @@ def comparar_pagos(suma, total, tol=TOLERANCIA_PAGO):
     return None
 
 
+def _es_factura_de_la_tienda(nombre) -> bool:
+    return bool(re.match(r"\s*factura[-_ ]?\d+", nombre or "", re.I))
+
+
 def validar_pagos(gmail, hilo, wc, reg):
     """Lista de problemas de pago. Transferencia/consignación: la suma de los comprobantes del hilo debe
     igualar el total del pedido (tolerancia $2.000). Tarjeta/Wompi/Addi: lo aprueba la pasarela, se anota."""
@@ -143,6 +147,8 @@ def validar_pagos(gmail, hilo, wc, reg):
         if m.get("bot"):  # solo se descartan los correos del propio bot; el comprobante suele venir en el primer correo
             continue
         for a in m["adjuntos"]:
+            if _es_factura_de_la_tienda(a.get("nombre")):  # "factura-223930.pdf" es la factura del pedido, no un pago
+                continue
             if len(_cache_comprobantes) > 400:
                 _cache_comprobantes.clear()
             if leidos_total >= 8:
