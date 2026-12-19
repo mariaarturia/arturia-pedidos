@@ -126,11 +126,15 @@ def validar_pagos(gmail, hilo, wc, reg):
     if any(x in medio for x in ("wompi", "addi", "tarjeta", "card", "credito", "debito", "pse")) and "transfer" not in medio:
         reg["pago"] = "pasarela: no se compara contra comprobantes"
         return []
-    vistos, suma, leidos = set(), 0.0, 0
+    vistos, suma, leidos, leidos_total = set(), 0.0, 0, 0
     for m in hilo["mensajes"]:
-        if m.get("bot") or m["de"] == Config.CORREO_PEDIDOS:
+        if m.get("bot"):  # solo se descartan los correos del propio bot; el comprobante suele venir en el primer correo
             continue
         for a in m["adjuntos"]:
+            if len(_cache_comprobantes) > 400:
+                _cache_comprobantes.clear()
+            if leidos_total >= 8:
+                break
             clave = (a["mensaje"], a.get("attachment_id") or a["nombre"])
             if clave not in _cache_comprobantes:
                 try:
@@ -138,6 +142,7 @@ def validar_pagos(gmail, hilo, wc, reg):
                     _cache_comprobantes[clave] = lectura.leer_comprobante(gmail.bajar_adjunto(a), a["mime"])
                 except Exception as e:
                     _cache_comprobantes[clave] = {"legible": False, "error": repr(e)[:80]}
+            leidos_total += 1
             c = _cache_comprobantes[clave]
             if not c.get("legible") or not c.get("valor"):
                 continue
