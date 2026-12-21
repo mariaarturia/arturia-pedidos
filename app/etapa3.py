@@ -44,10 +44,18 @@ def _telefonos(texto) -> set:
     return {n[-10:] for n in re.findall(r"\d{7,}", re.sub(r"[ .\-()]", "", str(texto or "")))}
 
 
-def _ciudad(texto) -> str:
-    t = re.sub(r"\(.*?\)", " ", norm(texto))
-    t = re.sub(r"[^a-z0-9 ]", " ", t)
-    return re.sub(r"\s+", " ", t).strip()
+_RUIDO_CIUDAD = {"de", "del", "la", "el", "los", "las", "d", "c", "dc", "distrito", "capital", "colombia"}
+
+
+def _ciudad(texto) -> set:
+    """Palabras de la ciudad sin acentos ni ruido (de/del/la, D.C., distrito capital). Bogotá D.C. = Bogotá."""
+    t = re.sub(r"[^a-z0-9 ]", " ", norm(texto))
+    return {w for w in t.split() if w not in _RUIDO_CIUDAD}
+
+
+def _misma_ciudad(a: set, b: set) -> bool:
+    """Iguales, o todas las palabras de una están en la otra (Pasto = San Juan de Pasto; Bogotá = Usaquén Bogotá)."""
+    return bool(a and b and (a <= b or b <= a))
 
 
 def validar(wc, guia, numero) -> list:
@@ -75,9 +83,15 @@ def validar(wc, guia, numero) -> list:
     elif not (tel_guia & tels):
         problemas.append("el teléfono de la guía no es igual al del pedido")
     ciudad_guia, ciudad_woo = _ciudad(guia.get("ciudad")), _ciudad(envio.get("city") or fact.get("city"))
-    if not ciudad_guia or not ciudad_woo:
-        problemas.append("no se pudo comparar la ciudad (falta en la guía o en el pedido)")
-    elif ciudad_guia != ciudad_woo:
+    if not ciudad_guia:
+        problemas.append("no se pudo comparar la ciudad (falta en la guía)")
+    elif not ciudad_woo:
+        # El cliente dejó vacío el campo ciudad (p. ej. recoge en oficina de la transportadora): se acepta solo
+        # si la ciudad de la guía aparece escrita en la dirección del pedido.
+        direccion = " ".join(str(x.get(k) or "") for x in (envio, fact) for k in ("address_1", "address_2"))
+        if not ciudad_guia <= _ciudad(direccion):
+            problemas.append("no se pudo comparar la ciudad (el pedido no la trae ni aparece en la dirección)")
+    elif not _misma_ciudad(ciudad_guia, ciudad_woo):
         problemas.append(f"la ciudad de la guía ({guia.get('ciudad')}) no es igual a la del pedido")
     return problemas
 
