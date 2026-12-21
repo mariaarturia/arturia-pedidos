@@ -547,6 +547,63 @@ def reimprimir_tsc():
         _registrar(reg)
 
 
+# ---- horario de despacho: el bot solo saca pedidos dentro de este horario y con el PC de la bodega encendido.
+# lunes a viernes de 9:20 a 17:00 (a esa hora ya no se crean guías; lo que quede espera en REVISA SANDRA al día siguiente),
+# sábados desde las 9:30 hasta que no quede nada (sin hora de cierre), domingos nunca. Hora de Colombia.
+HORARIO = {0: (9, 20), 1: (9, 20), 2: (9, 20), 3: (9, 20), 4: (9, 20), 5: (9, 30)}
+CIERRE_SEMANA = (17, 0)
+
+
+def _hora_cierre():
+    m = re.fullmatch(r"(\d{1,2}):(\d{2})", os.environ.get("ETAPA3_CIERRE_SEMANA", "").strip())
+    return (int(m.group(1)), int(m.group(2))) if m else CIERRE_SEMANA
+
+
+def horario_abierto(ahora=None) -> bool:
+    """True si a esta hora (Colombia) se pueden sacar pedidos. ETAPA3_HORARIO=off apaga la regla;
+    ETAPA3_CIERRE_SEMANA=HH:MM cambia la hora de cierre de lunes a viernes (por defecto 17:00)."""
+    if os.environ.get("ETAPA3_HORARIO", "").strip().lower() == "off":
+        return True
+    ahora = ahora or datetime.now(TZ)
+    desde = HORARIO.get(ahora.weekday())  # 6 = domingo: no está en la tabla
+    if not desde:
+        return False
+    hora = (ahora.hour, ahora.minute)
+    if hora < desde:
+        return False
+    return ahora.weekday() == 5 or hora < _hora_cierre()    # el sábado no hay cierre
+
+
+def pc_encendido() -> bool:
+    """True si el PC de las impresoras está conectado a PrintNode. Si no se puede saber, se espera (no se saca nada)."""
+    try:
+        for impresora in {Config.PRINTER_ETIQUETA, Config.PRINTER_PEDIDO} - {""}:
+            if not impresion.computador_conectado(impresora):
+                return False
+        return True
+    except Exception as e:
+        log.warning("no pude consultar PrintNode: %r", e)
+        return False
+
+
+_estado_puerta = {"motivo": None}
+
+
+def puede_procesar(ahora=None) -> bool:
+    """Puerta de la etapa 3 en vivo: dentro de horario y con el PC encendido. Lo que llegue antes queda esperando
+    en REVISA SANDRA (no se evalúa ni se toca) y sale solo cuando se cumplan las dos condiciones."""
+    if not horario_abierto(ahora):
+        motivo = "fuera_de_horario"
+    elif not pc_encendido():
+        motivo = "pc_apagado"
+    else:
+        motivo = None
+    if motivo != _estado_puerta["motivo"]:
+        _estado_puerta["motivo"] = motivo
+        _registrar({"etapa": 3, "horario": motivo or "abierto", "cuando": datetime.now(TZ).isoformat(timespec="seconds")})
+    return motivo is None
+
+
 def ciclo3(gmail):
     if Config.ETAPA3 == "off":
         return
@@ -597,6 +654,9 @@ def ciclo3(gmail):
     # ojo: REVISA SANDRA tiene subcarpetas (PENDIENTES SANDRA...) que son otros trabajos: se exige la etiqueta exacta
     hilos = gmail.buscar_versiones(f'label:"revisa sandra" (from:{Config.CORREO_PEDIDOS} OR from:me) newer_than:{Config.DIAS_ATRAS + 5}d '
                                    "-label:productos-despachados -label:inconsistencias-envios")
+    pendientes = [t for t, v in hilos.items() if _hechos.get(t) != v and _errores.get(t, 0) < 3]
+    if Config.ETAPA3 == "live" and pendientes and not puede_procesar():
+        return
     for tid, version in hilos.items():
         if _hechos.get(tid) == version or _errores.get(tid, 0) >= 3:
             continue
