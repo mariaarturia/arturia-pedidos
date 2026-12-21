@@ -38,6 +38,17 @@ def _tokens(nombre):
     return {t for t in norm(nombre).split() if len(t) > 2}
 
 
+def _telefonos(texto) -> set:
+    """Cada número de teléfono por separado (la guía puede traer varios separados por | o coma), últimos 10 dígitos."""
+    return {n[-10:] for n in re.findall(r"\d{7,}", re.sub(r"[ .\-()]", "", str(texto or "")))}
+
+
+def _ciudad(texto) -> str:
+    t = re.sub(r"\(.*?\)", " ", norm(texto))
+    t = re.sub(r"[^a-z0-9 ]", " ", t)
+    return re.sub(r"\s+", " ", t).strip()
+
+
 def validar(wc, guia, numero) -> list:
     """Lista de problemas; vacía si todo coincide. La guía de Effi no trae correo ni número de pedido:
     se cruza por nombre, teléfono y ciudad contra WooCommerce."""
@@ -52,16 +63,21 @@ def validar(wc, guia, numero) -> list:
         problemas.append("la guía no indica la transportadora")
     envio, fact = wc.get("shipping") or {}, wc.get("billing") or {}
     nombres = [f"{x.get('first_name', '')} {x.get('last_name', '')}" for x in (envio, fact)]
+    # Regla estricta: nombre, teléfono y ciudad deben coincidir tal cual; si no, el pedido NO se procesa.
     dest = _tokens(guia.get("destinatario"))
-    if not dest or not any(_tokens(n) and len(dest & _tokens(n)) >= min(2, len(_tokens(n))) for n in nombres):
-        problemas.append(f"el destinatario de la guía ({guia.get('destinatario')}) no coincide con el cliente del pedido")
-    tel_guia = effi.solo_digitos(guia.get("telefono"))
-    tels = {effi.solo_digitos(x) for x in (envio.get("phone"), fact.get("phone")) if x}
-    if tel_guia and tels and tel_guia not in tels and not any(t and (t in tel_guia or tel_guia in t) for t in tels):
-        problemas.append("el teléfono de la guía no coincide con el del pedido")
-    ciudad_guia, ciudad_woo = norm(guia.get("ciudad")), norm(envio.get("city") or fact.get("city"))
-    if ciudad_guia and ciudad_woo and ciudad_guia not in ciudad_woo and ciudad_woo not in ciudad_guia:
-        problemas.append(f"la ciudad de la guía ({guia.get('ciudad')}) no coincide con la del pedido")
+    if not dest or not any(_tokens(n) and _tokens(n) <= dest for n in nombres):
+        problemas.append(f"el destinatario de la guía ({guia.get('destinatario')}) no trae todas las palabras del nombre del pedido")
+    tel_guia = _telefonos(guia.get("telefono"))
+    tels = set().union(*[_telefonos(x) for x in (envio.get("phone"), fact.get("phone")) if x]) if (envio.get("phone") or fact.get("phone")) else set()
+    if not tel_guia or not tels:
+        problemas.append("no se pudo comparar el teléfono (falta en la guía o en el pedido)")
+    elif not (tel_guia & tels):
+        problemas.append("el teléfono de la guía no es igual al del pedido")
+    ciudad_guia, ciudad_woo = _ciudad(guia.get("ciudad")), _ciudad(envio.get("city") or fact.get("city"))
+    if not ciudad_guia or not ciudad_woo:
+        problemas.append("no se pudo comparar la ciudad (falta en la guía o en el pedido)")
+    elif ciudad_guia != ciudad_woo:
+        problemas.append(f"la ciudad de la guía ({guia.get('ciudad')}) no es igual a la del pedido")
     return problemas
 
 
