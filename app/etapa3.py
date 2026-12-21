@@ -547,6 +547,28 @@ def reimprimir_tsc():
         _registrar(reg)
 
 
+_reimpresion_gar = {"hecha": False}
+
+
+def reimprimir_garantia():
+    """Reimpresión puntual SOLO de la Garantía (EPSON) de los pedidos de REIMPRIMIR_GARANTIA (números separados por coma,
+    se imprimen en ese orden). Usa la hoja que ya existe (nunca crea una nueva). No manda correos ni toca Gmail ni la TSC.
+    Se dispara una sola vez, dentro de los 10 minutos que empiezan en REIMPRIMIR_GARANTIA_HORA."""
+    pedidos = [x.strip() for x in os.environ.get("REIMPRIMIR_GARANTIA", "").split(",") if x.strip().isdigit()]
+    if not pedidos or not (Config.PRINTNODE_KEY and Config.PRINTER_PEDIDO):
+        _registrar({"etapa": 3, "reimpresion_garantia": "no_configurada", "pedidos": pedidos})
+        return
+    for numero in pedidos:
+        reg = {"etapa": 3, "reimpresion_garantia": numero}
+        try:
+            pdf = wpdocs.garantia_pdf(numero)  # crear=False: si no existe, falla y no imprime
+            impresion.imprimir(pdf, Config.PRINTER_PEDIDO, f"Reimpresion garantia {numero}")
+            reg["resultado"] = "garantia impresa en la EPSON"
+        except Exception as e:
+            reg["resultado"] = f"error: {repr(e)[:150]}"
+        _registrar(reg)
+
+
 # ---- horario de despacho: el bot solo saca pedidos dentro de este horario y con el PC de la bodega encendido.
 # lunes a viernes de 9:20 a 17:00 (a esa hora ya no se crean guías; lo que quede espera en REVISA SANDRA al día siguiente),
 # sábados desde las 9:30 hasta que no quede nada (sin hora de cierre), domingos nunca. Hora de Colombia.
@@ -619,6 +641,12 @@ def ciclo3(gmail):
             ensayo_flujo(gmail, os.environ["PRUEBA_FLUJO"].strip())
         except Exception as e:
             _registrar({"etapa": 3, "ensayo": "flujo_error", "razon": repr(e)[:200]})
+    if _en_ventana(os.environ.get("REIMPRIMIR_GARANTIA_HORA")) and not _reimpresion_gar["hecha"]:
+        _reimpresion_gar["hecha"] = True
+        try:
+            reimprimir_garantia()
+        except Exception as e:
+            _registrar({"etapa": 3, "reimpresion_garantia": "error", "detalle": repr(e)[:150]})
     if _en_ventana(os.environ.get("REIMPRIMIR_HORA")) and not _reimpresion["hecha"]:
         _reimpresion["hecha"] = True
         try:
