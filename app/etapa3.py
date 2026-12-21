@@ -32,6 +32,7 @@ log = logging.getLogger("etapa3")
 _hechos = {}    # hilo -> versión ya evaluada
 _errores = {}
 _cache_guias = {"t": 0, "datos": []}
+_despacho = {"hecho": False}  # se activa cuando un pedido terminó (imprimió y cerró) para hacer una pausa antes del siguiente
 
 
 def _tokens(nombre):
@@ -319,6 +320,7 @@ def procesar(gmail, thread_id):
                      responde_a=hilo["mensajes"][-1], marca="cierre")
         gmail.cerrar_revision(thread_id, "PRODUCTOS DESPACHADOS")  # despacho listo: se agrega DESPACHADOS y se quita solo REVISA SANDRA
         reg["cerrado"] = True
+        _despacho["hecho"] = True
     _registrar(reg)
 
 
@@ -701,7 +703,12 @@ def ciclo3(gmail):
     pendientes = [t for t, v in hilos.items() if _hechos.get(t) != v and _errores.get(t, 0) < 3]
     if Config.ETAPA3 == "live" and pendientes and not puede_procesar():
         return
-    for tid, version in hilos.items():
+    def _antiguo_primero(kv):  # los pedidos se procesan en orden: el hilo más antiguo primero
+        try:
+            return int(kv[0], 16)
+        except ValueError:
+            return 0
+    for tid, version in sorted(hilos.items(), key=_antiguo_primero):
         if _hechos.get(tid) == version or _errores.get(tid, 0) >= 3:
             continue
         try:
@@ -709,8 +716,14 @@ def ciclo3(gmail):
             if not any(id_rs in m.get("labelIds", []) for m in hilo_ids.get("messages", [])):
                 _hechos[tid] = version
                 continue
+            _despacho["hecho"] = False
             procesar(gmail, tid)
             _hechos[tid] = version
+            if _despacho["hecho"]:  # pausa entre pedidos para no saturar la TSC ni la EPSON y que todo salga en orden
+                try:
+                    time.sleep(max(0, int(os.environ.get("ETAPA3_PAUSA", "75"))))
+                except ValueError:
+                    time.sleep(75)
         except Exception as e:
             if "rateLimitExceeded" in repr(e) or "HttpError 429" in repr(e):
                 time.sleep(60)
