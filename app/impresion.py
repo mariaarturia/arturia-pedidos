@@ -123,3 +123,12 @@ def impresoras() -> list:
     r.raise_for_status()
     return [{"id": x.get("id"), "nombre": x.get("name"), "estado": x.get("state"),
              "computador": (x.get("computer") or {}).get("name")} for x in r.json()]
+
+
+def computador_conectado(impresora) -> bool:
+    """True si el computador donde está la impresora (el PC de la bodega) está encendido y conectado a PrintNode."""
+    r = requests.get(f"https://api.printnode.com/printers/{int(impresora)}", auth=(Config.PRINTNODE_KEY, ""), timeout=20)
+    r.raise_for_status()
+    datos = r.json()
+    datos = datos[0] if isinstance(datos, list) and datos else datos
+    return ((datos or {}).get("computer") or {}).get("state") == "connected"
