@@ -132,3 +132,12 @@ def computador_conectado(impresora) -> bool:
     datos = r.json()
     datos = datos[0] if isinstance(datos, list) and datos else datos
     return ((datos or {}).get("computer") or {}).get("state") == "connected"
+
+
+def ya_impreso(impresora, titulo: str, limite: int = 100) -> bool:
+    """True si en PrintNode ya hay un trabajo con ese título en esa impresora (entre los últimos `limite`).
+    Evita repetir una etiqueta después de un reinicio. Si PrintNode no responde, lanza error (no se imprime a ciegas)."""
+    r = requests.get(f"https://api.printnode.com/printers/{int(impresora)}/printjobs", params={"limit": limite},
+                     auth=(Config.PRINTNODE_KEY, ""), timeout=30)
+    r.raise_for_status()
+    return any((j.get("title") or "") == titulo for j in r.json())
