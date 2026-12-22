@@ -231,7 +231,10 @@ def validar_pagos(gmail, hilo, wc, reg):
             suma += float(c["valor"])
             leidos += 1
     reg["pago"] = f"{leidos} comprobante(s), suma {suma:,.0f} vs pedido {total:,.0f}"
-    p = comparar_pagos(suma if leidos else None, total)
+    if not leidos:  # sin soporte de pago (garantía, cambio o pago sin comprobante): no se cierra, solo se saca la guía
+        reg["sin_soporte"] = True
+        return []
+    p = comparar_pagos(suma, total)
     return [p] if p else []
 
 
@@ -264,18 +267,19 @@ def evaluar(gmail, hilo, thread_id):
         return reg, None, wc, None
     guia = effi.resumen_guia(candidatas[0])
     problemas = validar(wc, guia, numero)
-    # Si hay guía lista en REVISA SANDRA es porque ya tiene autorización de salida (pago validado, garantía o cambio):
-    # el pago se lee solo para anotarlo en el registro y NO bloquea.
     try:
-        aviso = validar_pagos(gmail, hilo, wc, reg)
-        if aviso:
-            reg["aviso_pago"] = "; ".join(aviso)
+        problemas += validar_pagos(gmail, hilo, wc, reg)
     except Exception as e:
-        reg["aviso_pago"] = f"no se pudo leer el pago: {repr(e)[:100]}"
+        problemas.append(f"no se pudo validar el pago: {repr(e)[:100]}")
     reg.update(guia=guia.get("numero_guia"), transportadora=guia.get("transportadora"), problemas=problemas,
                estado_guia=guia.get("estado"), vigente=guia.get("vigente"), contenido=guia.get("contenido"))
-    reg["accion"] = "inconsistencia" if problemas else "cerrar"
-    reg["razon"] = "; ".join(problemas) if problemas else "todo coincide"
+    if problemas:
+        reg["accion"] = "inconsistencia"
+    elif reg.get("sin_soporte"):
+        reg["accion"] = "solo_guia"
+    else:
+        reg["accion"] = "cerrar"
+    reg["razon"] = "; ".join(problemas) if problemas else ("todo coincide, pero sin soporte de pago: solo se saca la guía" if reg.get("sin_soporte") else "todo coincide")
     if not problemas and not guia.get("numero_guia"):
         reg["campos_effi"] = sorted({r for r, _ in effi._planos(candidatas[0])})[:60]  # para mapear los campos reales
     return reg, guia, wc, numero
@@ -335,6 +339,27 @@ def procesar(gmail, thread_id):
         _registrar(reg)
         return
 
+    if reg["accion"] == "solo_guia":
+        # Sin comprobante de pago (garantía, cambio...): solo se imprime la guía de Effi para no perder la secuencia.
+        # No se manda correo ni se mueve el hilo: queda en REVISA SANDRA para que lo cierren a mano.
+        if "imprimir" in Config.ETAPA3_PASOS and Config.PRINTNODE_KEY and Config.PRINTER_ETIQUETA:
+            titulo = f"Guia {numero}"
+            if impresion.ya_impreso(Config.PRINTER_ETIQUETA, titulo):
+                reg["impreso"] = "la guía ya estaba impresa"
+            else:
+                try:
+                    sticker = _descargar_pdf(guia.get("url_sticker"))
+                except Exception as e:
+                    reg.update(accion="inconsistencia", razon=f"no se pudo bajar la guía: {repr(e)[:150]}")
+                    _marcar_inconsistencia(gmail, thread_id)
+                    _registrar(reg)
+                    return
+                impresion.imprimir(sticker, Config.PRINTER_ETIQUETA, titulo, cuadro=True)
+                reg["impreso"] = "solo la guía"
+                _despacho["hecho"] = True
+        _registrar(reg)
+        return
+
     # --- todo coincide: imprimir, cerrar
     if "imprimir" in Config.ETAPA3_PASOS:
         if not (Config.PRINTNODE_KEY and Config.PRINTER_ETIQUETA and Config.PRINTER_PEDIDO):
@@ -352,7 +377,8 @@ def procesar(gmail, thread_id):
                 _marcar_inconsistencia(gmail, thread_id)
             return
         # orden: 1) etiqueta de la transportadora, 2) etiqueta remitente/destinatario (TSC), 3) hoja Garantía (impresora normal)
-        impresion.imprimir(sticker, Config.PRINTER_ETIQUETA, f"Guia {numero}", cuadro=True)
+        if not impresion.ya_impreso(Config.PRINTER_ETIQUETA, f"Guia {numero}"):  # si ya salió sola, no se repite
+            impresion.imprimir(sticker, Config.PRINTER_ETIQUETA, f"Guia {numero}", cuadro=True)
         impresion.imprimir(pdf_envio, Config.PRINTER_ETIQUETA, f"Etiqueta envio {numero}", cuadro=True)
         impresion.imprimir(pdf_gar, Config.PRINTER_PEDIDO, f"Garantia {numero}")
         reg["impreso"] = True
