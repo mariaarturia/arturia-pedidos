@@ -58,6 +58,34 @@ def _misma_ciudad(a: set, b: set) -> bool:
     return bool(a and b and (a <= b or b <= a))
 
 
+_ABREV_DIR = {"cll": "calle", "cl": "calle", "cra": "carrera", "kr": "carrera", "cr": "carrera", "carr": "carrera",
+              "av": "avenida", "avda": "avenida", "diag": "diagonal", "dg": "diagonal", "tv": "transversal",
+              "trans": "transversal", "apto": "apartamento", "apt": "apartamento", "ap": "apartamento", "no": "", "nro": "", "num": ""}
+_RUIDO_DIR = {"de", "del", "la", "el", "los", "las", "y", "en", "barrio", "int", "interior"}
+
+
+def _dir_tokens(texto) -> list:
+    t = re.sub(r"[^a-z0-9 ]", " ", norm(texto))
+    out = []
+    for w in t.split():
+        w = _ABREV_DIR.get(w, w)
+        if w and w not in _RUIDO_DIR:
+            out.append(w)
+    return out
+
+
+def _misma_direccion(a, b) -> bool:
+    """Todos los números de la dirección del pedido están en la de la guía y casi todas las palabras coinciden."""
+    ta, tb = _dir_tokens(a), _dir_tokens(b)
+    if not ta or not tb:
+        return False
+    sb = set(tb)
+    nums_a = [w for w in ta if any(c.isdigit() for c in w)]
+    if any(n not in sb for n in nums_a):
+        return False
+    return sum(1 for w in ta if w in sb) / len(ta) >= 0.6
+
+
 def validar(wc, guia, numero) -> list:
     """Lista de problemas; vacía si todo coincide. La guía de Effi no trae correo ni número de pedido:
     se cruza por nombre, teléfono y ciudad contra WooCommerce."""
@@ -76,12 +104,11 @@ def validar(wc, guia, numero) -> list:
     dest = _tokens(guia.get("destinatario"))
     if not dest or not any(_tokens(n) and _tokens(n) <= dest for n in nombres):
         problemas.append(f"el destinatario de la guía ({guia.get('destinatario')}) no trae todas las palabras del nombre del pedido")
-    tel_guia = _telefonos(guia.get("telefono"))
-    tels = set().union(*[_telefonos(x) for x in (envio.get("phone"), fact.get("phone")) if x]) if (envio.get("phone") or fact.get("phone")) else set()
-    if not tel_guia or not tels:
-        problemas.append("no se pudo comparar el teléfono (falta en la guía o en el pedido)")
-    elif not (tel_guia & tels):
-        problemas.append("el teléfono de la guía no es igual al del pedido")
+    # El teléfono NO se compara (puede venir mal escrito); se valida nombre + dirección + ciudad.
+    dir_pedido = " ".join(str(x.get(k) or "") for x in (envio,) for k in ("address_1", "address_2")).strip() or \
+        " ".join(str(fact.get(k) or "") for k in ("address_1", "address_2")).strip()
+    if not _misma_direccion(dir_pedido, guia.get("direccion")):
+        problemas.append(f"la dirección de la guía ({guia.get('direccion')}) no coincide con la del pedido")
     ciudad_guia, ciudad_woo = _ciudad(guia.get("ciudad")), _ciudad(envio.get("city") or fact.get("city"))
     if not ciudad_guia:
         problemas.append("no se pudo comparar la ciudad (falta en la guía)")
@@ -237,10 +264,14 @@ def evaluar(gmail, hilo, thread_id):
         return reg, None, wc, None
     guia = effi.resumen_guia(candidatas[0])
     problemas = validar(wc, guia, numero)
+    # Si hay guía lista en REVISA SANDRA es porque ya tiene autorización de salida (pago validado, garantía o cambio):
+    # el pago se lee solo para anotarlo en el registro y NO bloquea.
     try:
-        problemas += validar_pagos(gmail, hilo, wc, reg)
+        aviso = validar_pagos(gmail, hilo, wc, reg)
+        if aviso:
+            reg["aviso_pago"] = "; ".join(aviso)
     except Exception as e:
-        problemas.append(f"no se pudo validar el pago: {repr(e)[:100]}")
+        reg["aviso_pago"] = f"no se pudo leer el pago: {repr(e)[:100]}"
     reg.update(guia=guia.get("numero_guia"), transportadora=guia.get("transportadora"), problemas=problemas,
                estado_guia=guia.get("estado"), vigente=guia.get("vigente"), contenido=guia.get("contenido"))
     reg["accion"] = "inconsistencia" if problemas else "cerrar"
@@ -658,6 +689,46 @@ def puede_procesar(ahora=None) -> bool:
     return motivo is None
 
 
+_claves_effi = {}
+
+
+def _clave_effi(gmail, tid) -> int:
+    """id interno de la guía de Effi del hilo (menor = creada antes). Sin guía: un número enorme (va al final)."""
+    if tid in _claves_effi:
+        return _claves_effi[tid]
+    clave = 10 ** 12
+    try:
+        h = gmail.api.users().threads().get(userId="me", id=tid, format="metadata", metadataHeaders=["Subject"]).execute()
+        asunto = ""
+        for m in h.get("messages", []):
+            for x in m.get("payload", {}).get("headers", []):
+                if x["name"].lower() == "subject":
+                    asunto = x["value"]
+                    break
+            if asunto:
+                break
+        numero = numero_de_pedido(asunto)
+        wc = woo.obtener_pedido(numero) if numero else None
+        if wc:
+            if wc.get("guia_wp"):
+                gw = effi.solo_digitos(wc["guia_wp"])
+                c = [g for g in _guias() if effi.solo_digitos(effi.resumen_guia(g).get("numero_guia")) == gw]
+            else:
+                e = wc.get("shipping") or {}
+                f = wc.get("billing") or {}
+                c = effi.buscar_guia(_guias(), numero, f"{e.get('first_name', '')} {e.get('last_name', '')}".strip()) or \
+                    effi.buscar_guia(_guias(), numero, f"{f.get('first_name', '')} {f.get('last_name', '')}".strip())
+                c = afinar(c, wc)
+            if len(c) == 1:
+                gid = effi.resumen_guia(c[0]).get("guia_id")
+                if gid and str(gid).isdigit():
+                    clave = int(gid)
+    except Exception:
+        return clave  # no se guarda: se reintenta en el próximo ciclo
+    _claves_effi[tid] = clave
+    return clave
+
+
 def ciclo3(gmail):
     if Config.ETAPA3 == "off":
         return
@@ -717,12 +788,11 @@ def ciclo3(gmail):
     pendientes = [t for t, v in hilos.items() if _hechos.get(t) != v and _errores.get(t, 0) < 3]
     if Config.ETAPA3 == "live" and pendientes and not puede_procesar():
         return
-    def _antiguo_primero(kv):  # los pedidos se procesan en orden: el hilo más antiguo primero
-        try:
-            return int(kv[0], 16)
-        except ValueError:
-            return 0
-    for tid, version in sorted(hilos.items(), key=_antiguo_primero):
+    # Orden de Effi, de abajo hacia arriba: primero la guía más antigua (id menor) que aún está pendiente.
+    # Los hilos cuya guía no se encuentra van al final, y entre ellos se respeta el orden de la carpeta (abajo -> arriba).
+    base = list(reversed(list(hilos.items())))
+    base.sort(key=lambda kv: _clave_effi(gmail, kv[0]))
+    for tid, version in base:
         if _hechos.get(tid) == version or _errores.get(tid, 0) >= 3:
             continue
         try:
