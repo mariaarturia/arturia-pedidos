@@ -32,8 +32,8 @@ log = logging.getLogger("etapa3")
 _hechos = {}    # hilo -> versión ya evaluada
 _espera = {"hasta": 0.0, "transitorio": False}   # si la página de la tienda va lenta: se espera y se reintenta (el orden de Effi no se rompe)
 _intentos_red = {}   # hilo -> intentos por lentitud de la página
-MAX_INTENTOS_RED = 3
-ESPERA_RED = 300     # segundos entre reintentos
+MAX_INTENTOS_RED = 6
+ESPERA_RED = 180     # segundos entre reintentos
 
 
 def _es_transitorio(e) -> bool:
