@@ -417,7 +417,9 @@ def procesar(gmail, thread_id):
                   f"PRODUCTOS PARA SACAR DE INVENTARIO:\n{lista_productos(wc)}\n\nImportaciones Arturia")
         gmail.enviar(Config.CORREO_DESPACHOS, asunto, cuerpo, thread_id=thread_id,
                      responde_a=hilo["mensajes"][-1], marca="cierre")
-        gmail.cerrar_revision(thread_id, "PRODUCTOS DESPACHADOS")  # despacho listo: se agrega DESPACHADOS y se quita solo REVISA SANDRA
+        # despacho listo: se agrega DESPACHADOS y se quitan SOLO las etiquetas exactas REVISA SANDRA y PAGO (nunca sus subcarpetas)
+        gmail.cerrar_revision(thread_id, "PRODUCTOS DESPACHADOS",
+                              quitar_pago=os.environ.get("ETAPA3_QUITAR_PAGO", "si").strip().lower() in ("si", "sí", "1", "true"))
         reg["cerrado"] = True
         _despacho["hecho"] = True
     _registrar(reg)
@@ -994,6 +996,20 @@ def ciclo3(gmail):
     # ojo: REVISA SANDRA tiene subcarpetas (PENDIENTES SANDRA...) que son otros trabajos: se exige la etiqueta exacta
     hilos = gmail.buscar_versiones(f'label:"revisa sandra" (from:{Config.CORREO_PEDIDOS} OR from:me) newer_than:{Config.DIAS_ATRAS + 5}d '
                                    "-label:productos-despachados -label:inconsistencias-envios")
+    # Pedidos que quedaron en la carpeta PAGO (etiqueta exacta, sin sus subcarpetas) y YA tienen guía en Effi: se procesan igual
+    # que los de REVISA SANDRA. Sin guía no se tocan.
+    id_pago = gmail.etiquetas().get("PAGO")
+    de_pago = set()
+    if id_pago and os.environ.get("ETAPA3_PAGO", "si").strip().lower() not in ("no", "0", "off"):
+        try:
+            hp = gmail.buscar_versiones_exacta(id_pago, f'(from:{Config.CORREO_PEDIDOS} OR from:me) newer_than:{Config.DIAS_ATRAS + 5}d '
+                                               "-label:productos-despachados -label:inconsistencias-envios")
+            for t, v in hp.items():
+                if t not in hilos and _clave_effi(gmail, t) < 10 ** 12:
+                    hilos[t] = v
+                    de_pago.add(t)
+        except Exception as e:
+            _registrar({"etapa": 3, "pago": "error", "razon": repr(e)[:150]})
     pendientes = [t for t, v in hilos.items() if _hechos.get(t) != v and _errores.get(t, 0) < 3]
     try:
         sinped = _guias_sin_pedido_hoy() if SIN_PEDIDO_MODO == "imprimir" or Config.ETAPA3 != "off" else []
@@ -1035,7 +1051,8 @@ def ciclo3(gmail):
             continue
         try:
             hilo_ids = gmail.api.users().threads().get(userId="me", id=tid, format="minimal").execute()
-            if not any(id_rs in m.get("labelIds", []) for m in hilo_ids.get("messages", [])):
+            if not any(id_rs in m.get("labelIds", []) or (tid in de_pago and id_pago in m.get("labelIds", []))
+                       for m in hilo_ids.get("messages", [])):
                 _hechos[tid] = version
                 continue
             _despacho["hecho"] = False
