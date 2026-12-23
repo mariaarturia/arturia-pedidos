@@ -733,17 +733,25 @@ def puede_procesar(ahora=None) -> bool:
 _escaneo = {"t": 0.0}
 
 
-def _guia_es_de_pedido(res, pedidos) -> bool:
-    """¿Hay un pedido de WooCommerce con el mismo nombre y la misma ciudad que esta guía de Effi?"""
+def _pedidos_de_guia(res, pedidos) -> list:
+    """Números de TODOS los pedidos de WooCommerce con el mismo nombre y la misma ciudad que esta guía de Effi."""
     dest, ciu = _tokens(res.get("destinatario")), _ciudad(res.get("ciudad"))
     if not dest:
-        return False
+        return []
+    ids = []
     for o in pedidos:
         for x in (o.get("shipping") or {}, o.get("billing") or {}):
             n = _tokens(f"{x.get('first_name', '')} {x.get('last_name', '')}")
             if n and n <= dest and (not ciu or not _ciudad(x.get("city")) or _misma_ciudad(ciu, _ciudad(x.get("city")))):
-                return True
-    return False
+                if str(o.get("id") or "?") not in ids:
+                    ids.append(str(o.get("id") or "?"))
+                break
+    return ids
+
+
+def _guia_es_de_pedido(res, pedidos) -> bool:
+    """¿Hay un pedido de WooCommerce con el mismo nombre y la misma ciudad que esta guía de Effi?"""
+    return bool(_pedidos_de_guia(res, pedidos))
 
 
 def escanear_effi(guias=None, pedidos=None) -> dict:
@@ -751,12 +759,14 @@ def escanear_effi(guias=None, pedidos=None) -> dict:
     más nueva, y separa las que NO corresponden a ningún pedido de WooCommerce (garantías, cambios...). Se anota en el
     registro para revisarlo antes de activar la impresión de esas guías. Nunca mira guías de días anteriores."""
     guias = effi.guias_recientes(0) if guias is None else guias
+    tienda_ok = True
     if pedidos is None:
         try:
             pedidos = woo.pedidos_recientes(7)
-        except Exception as e:  # la tienda va lenta: es solo informativo, no debe frenar los stickers de Effi
+        except Exception as e:  # la tienda va lenta: el escaneo sigue, pero NO se imprime nada sin saber de qué pedido es cada guía
             log.warning("escaneo Effi sin pedidos de la tienda: %r", e)
             pedidos = []
+            tienda_ok = False
     filas = []
     for g in guias:
         res = effi.resumen_guia(g)
@@ -777,9 +787,10 @@ def escanear_effi(guias=None, pedidos=None) -> dict:
                                "ciudad": res.get("ciudad"), "estado": res.get("estado"), "fecha": res.get("fecha"),
                                "url_sticker": res.get("url_sticker")})
     todas = [{"guia_id": o, "guia": r.get("numero_guia"), "destinatario": r.get("destinatario"), "ciudad": r.get("ciudad"),
-              "estado": r.get("estado"), "fecha": r.get("fecha"), "url_sticker": r.get("url_sticker")}
+              "estado": r.get("estado"), "fecha": r.get("fecha"), "url_sticker": r.get("url_sticker"),
+              "pedidos": _pedidos_de_guia(r, pedidos), "tienda_ok": tienda_ok}
              for o, r in sorted(filas, key=lambda x: x[0])]
-    return {"guias_hoy": len(filas), "de_pedido": de_pedido, "sin_pedido": sin_pedido, "todas": todas}
+    return {"guias_hoy": len(filas), "de_pedido": de_pedido, "sin_pedido": sin_pedido, "todas": todas, "tienda_ok": tienda_ok}
 
 
 SIN_PEDIDO_MODO = os.environ.get("ETAPA3_SIN_PEDIDO", "imprimir").strip().lower()  # "imprimir" = saca el sticker (por defecto); "log" = solo anota
@@ -807,7 +818,7 @@ def _guias_sin_pedido_hoy() -> list:
     return [x for x in _cache_hoy["r"]["todas"] if x["guia"] not in _sinped_hechos and _despues_de_partida(x["guia"])]
 
 
-def _atender_guia_sin_pedido(x) -> bool:
+def _atender_guia_sin_pedido(x, gmail=None) -> bool:
     """Saca SOLO el sticker de la guía (la bodega mira si es garantía o cambio y gestiona el correo a mano).
     Una sola vez por guía: si ya hay un trabajo con ese título en la impresora, no se repite. Devuelve True si imprimió."""
     titulo = f"Guia {x['guia']}"
@@ -821,7 +832,20 @@ def _atender_guia_sin_pedido(x) -> bool:
         reg["accion"] = "sin_configurar"
         _registrar(reg)
         return False
-    if impresion.ya_impreso(Config.PRINTER_ETIQUETA, titulo):
+    if not x.get("tienda_ok", True):
+        # sin la lista de pedidos no se sabe si esta guía ya salió con el proceso normal (ahí el título lleva el nº de pedido)
+        raise RuntimeError("la tienda no respondió: no se imprime sin saber si la guía ya salió")
+    ya = impresion.ya_impreso(Config.PRINTER_ETIQUETA, titulo)
+    if not ya and gmail is not None:
+        # segundo seguro, independiente de la tienda: el correo de cierre "Despacho pedido #N" lleva el número de guía
+        ya = bool(gmail.buscar(f'subject:"Despacho pedido" "{x["guia"]}" newer_than:3d', max_resultados=1))
+    for ped in x.get("pedidos") or []:  # el proceso normal titula las hojas con el número de PEDIDO
+        if ya:
+            break
+        ya = (impresion.ya_impreso(Config.PRINTER_ETIQUETA, f"Guia {ped}")
+              or impresion.ya_impreso(Config.PRINTER_ETIQUETA, f"Etiqueta envio {ped}")
+              or impresion.ya_impreso(Config.PRINTER_PEDIDO, f"Garantia {ped}"))
+    if ya:
         reg["accion"] = "ya_impresa"
         _registrar(reg)
         _sinped_hechos.add(x["guia"])
@@ -966,7 +990,7 @@ def ciclo3(gmail):
     for _clave, tipo, tid, version in items:
         if tipo == 1:  # guía de Effi que no es de un pedido: solo el sticker
             try:
-                if _atender_guia_sin_pedido(tid):
+                if _atender_guia_sin_pedido(tid, gmail):
                     time.sleep(max(0, int(os.environ.get("ETAPA3_PAUSA", "75") or 75)))
             except Exception as e:
                 _registrar({"etapa": 3, "sin_pedido": tid.get("guia"), "accion": "error", "razon": repr(e)[:150]})
