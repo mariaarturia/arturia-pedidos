@@ -747,29 +747,30 @@ def _guia_es_de_pedido(res, pedidos) -> bool:
 
 
 def escanear_effi(guias=None, pedidos=None) -> dict:
-    """SOLO LECTURA (no imprime, no manda nada): recorre las guías vigentes de Effi de abajo hacia arriba y separa las que
-    NO corresponden a ningún pedido de WooCommerce (garantías, cambios...). Se anota en el registro para revisarlo
-    antes de activar la impresión de esas guías."""
-    guias = _guias() if guias is None else guias
+    """SOLO LECTURA (no imprime, no manda nada): mira SOLO las guías de Effi de HOY (por fecha), de la más antigua a la
+    más nueva, y separa las que NO corresponden a ningún pedido de WooCommerce (garantías, cambios...). Se anota en el
+    registro para revisarlo antes de activar la impresión de esas guías. Nunca mira guías de días anteriores."""
+    guias = effi.guias_recientes(0) if guias is None else guias
     pedidos = woo.pedidos_recientes(7) if pedidos is None else pedidos
-    de_pedido, sin_pedido = 0, []
     filas = []
     for g in guias:
         res = effi.resumen_guia(g)
-        if not res.get("numero_guia") or res.get("vigente") == "0":
+        if not res.get("numero_guia") or str(res.get("vigente")) == "0":
             continue
         try:
             orden = int(res.get("guia_id") or 0)
         except ValueError:
             orden = 0
+        res["fecha"] = effi._primero(g, "fecha", excluir=("venc", "entrega", "recog")) or ""
         filas.append((orden, res))
+    de_pedido, sin_pedido = 0, []
     for orden, res in sorted(filas, key=lambda x: x[0]):  # id menor primero = la más antigua = de abajo hacia arriba en Effi
         if _guia_es_de_pedido(res, pedidos):
             de_pedido += 1
         else:
             sin_pedido.append({"guia_id": orden, "guia": res.get("numero_guia"), "destinatario": res.get("destinatario"),
-                               "ciudad": res.get("ciudad"), "estado": res.get("estado"), "transportadora": res.get("transportadora")})
-    return {"guias_vigentes": len(filas), "de_pedido": de_pedido, "sin_pedido": sin_pedido}
+                               "ciudad": res.get("ciudad"), "estado": res.get("estado"), "fecha": res.get("fecha")})
+    return {"guias_hoy": len(filas), "de_pedido": de_pedido, "sin_pedido": sin_pedido}
 
 
 def _escaneo_effi_log():
@@ -778,8 +779,8 @@ def _escaneo_effi_log():
         return
     _escaneo["t"] = time.time()
     try:
-        r = escanear_effi()
-        _registrar({"etapa": 3, "escaneo_effi": "solo_lectura", "guias_vigentes": r["guias_vigentes"], "de_pedido": r["de_pedido"],
+        r = escanear_effi()  # SOLO las guías de HOY (por fecha), nunca las de días atrás
+        _registrar({"etapa": 3, "escaneo_effi": "solo_lectura", "guias_hoy": r["guias_hoy"], "de_pedido": r["de_pedido"],
                     "sin_pedido_total": len(r["sin_pedido"]), "sin_pedido": r["sin_pedido"][-40:]})
     except Exception as e:
         _registrar({"etapa": 3, "escaneo_effi": "error", "razon": repr(e)[:150]})
