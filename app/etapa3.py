@@ -715,6 +715,61 @@ def puede_procesar(ahora=None) -> bool:
     return motivo is None
 
 
+_escaneo = {"t": 0.0}
+
+
+def _guia_es_de_pedido(res, pedidos) -> bool:
+    """¿Hay un pedido de WooCommerce con el mismo nombre y la misma ciudad que esta guía de Effi?"""
+    dest, ciu = _tokens(res.get("destinatario")), _ciudad(res.get("ciudad"))
+    if not dest:
+        return False
+    for o in pedidos:
+        for x in (o.get("shipping") or {}, o.get("billing") or {}):
+            n = _tokens(f"{x.get('first_name', '')} {x.get('last_name', '')}")
+            if n and n <= dest and (not ciu or not _ciudad(x.get("city")) or _misma_ciudad(ciu, _ciudad(x.get("city")))):
+                return True
+    return False
+
+
+def escanear_effi(guias=None, pedidos=None) -> dict:
+    """SOLO LECTURA (no imprime, no manda nada): recorre las guías vigentes de Effi de abajo hacia arriba y separa las que
+    NO corresponden a ningún pedido de WooCommerce (garantías, cambios...). Se anota en el registro para revisarlo
+    antes de activar la impresión de esas guías."""
+    guias = _guias() if guias is None else guias
+    pedidos = woo.pedidos_recientes(7) if pedidos is None else pedidos
+    de_pedido, sin_pedido = 0, []
+    filas = []
+    for g in guias:
+        res = effi.resumen_guia(g)
+        if not res.get("numero_guia") or res.get("vigente") == "0":
+            continue
+        try:
+            orden = int(res.get("guia_id") or 0)
+        except ValueError:
+            orden = 0
+        filas.append((orden, res))
+    for orden, res in sorted(filas, key=lambda x: x[0]):  # id menor primero = la más antigua = de abajo hacia arriba en Effi
+        if _guia_es_de_pedido(res, pedidos):
+            de_pedido += 1
+        else:
+            sin_pedido.append({"guia_id": orden, "guia": res.get("numero_guia"), "destinatario": res.get("destinatario"),
+                               "ciudad": res.get("ciudad"), "estado": res.get("estado"), "transportadora": res.get("transportadora")})
+    return {"guias_vigentes": len(filas), "de_pedido": de_pedido, "sin_pedido": sin_pedido}
+
+
+def _escaneo_effi_log():
+    """Cada 10 minutos, como máximo, anota el resultado de escanear_effi (modo prueba: no imprime nada)."""
+    if time.time() - _escaneo["t"] < 600:
+        return
+    _escaneo["t"] = time.time()
+    try:
+        r = escanear_effi()
+        _registrar({"etapa": 3, "escaneo_effi": "solo_lectura", "guias_vigentes": r["guias_vigentes"], "de_pedido": r["de_pedido"],
+                    "sin_pedido_total": len(r["sin_pedido"]), "sin_pedido": r["sin_pedido"][-40:]})
+    except Exception as e:
+        _registrar({"etapa": 3, "escaneo_effi": "error", "razon": repr(e)[:150]})
+
+
 _claves_effi = {}
 
 
@@ -814,6 +869,7 @@ def ciclo3(gmail):
     pendientes = [t for t, v in hilos.items() if _hechos.get(t) != v and _errores.get(t, 0) < 3]
     if Config.ETAPA3 == "live" and pendientes and not puede_procesar():
         return
+    _escaneo_effi_log()  # solo lectura: anota qué guías de Effi no son de ningún pedido (no imprime nada)
     # Orden de Effi, de abajo hacia arriba: primero la guía más antigua (id menor) que aún está pendiente.
     # Los hilos cuya guía no se encuentra van al final, y entre ellos se respeta el orden de la carpeta (abajo -> arriba).
     base = list(reversed(list(hilos.items())))
