@@ -751,7 +751,12 @@ def escanear_effi(guias=None, pedidos=None) -> dict:
     más nueva, y separa las que NO corresponden a ningún pedido de WooCommerce (garantías, cambios...). Se anota en el
     registro para revisarlo antes de activar la impresión de esas guías. Nunca mira guías de días anteriores."""
     guias = effi.guias_recientes(0) if guias is None else guias
-    pedidos = woo.pedidos_recientes(7) if pedidos is None else pedidos
+    if pedidos is None:
+        try:
+            pedidos = woo.pedidos_recientes(7)
+        except Exception as e:  # la tienda va lenta: es solo informativo, no debe frenar los stickers de Effi
+            log.warning("escaneo Effi sin pedidos de la tienda: %r", e)
+            pedidos = []
     filas = []
     for g in guias:
         res = effi.resumen_guia(g)
