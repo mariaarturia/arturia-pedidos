@@ -818,6 +818,16 @@ def _guias_sin_pedido_hoy() -> list:
     return [x for x in _cache_hoy["r"]["todas"] if x["guia"] not in _sinped_hechos and _despues_de_partida(x["guia"])]
 
 
+def _piso_id():
+    """id interno de la última guía de HOY que está en el punto de partida o antes (esas ya salieron: ni pedidos ni stickers).
+    None si todavía no se pudo leer Effi (entonces no se toca nada); 0 si ninguna guía de hoy queda por debajo."""
+    r = _cache_hoy["r"]
+    if not r:
+        return None
+    ids = [int(x["guia_id"]) for x in r["todas"] if not _despues_de_partida(x["guia"])]
+    return max(ids) if ids else 0
+
+
 def _atender_guia_sin_pedido(x, gmail=None) -> bool:
     """Saca SOLO el sticker de la guía (la bodega mira si es garantía o cambio y gestiona el correo a mano).
     Una sola vez por guía: si ya hay un trabajo con ese título en la impresora, no se repite. Devuelve True si imprimió."""
@@ -987,6 +997,9 @@ def ciclo3(gmail):
     reclamadas = {c for c, _t, _a, _b in items if c < 10 ** 12}   # guías que pertenecen a un hilo de REVISA SANDRA
     items += [(int(x["guia_id"]), 1, x, None) for x in sinped if int(x["guia_id"]) not in reclamadas]
     items.sort(key=lambda it: (it[0], it[1]))
+    piso = _piso_id()
+    if piso is None:
+        return  # sin leer Effi no se sabe qué ya salió: no se imprime nada (se reintenta en el próximo ciclo)
     for _clave, tipo, tid, version in items:
         if tipo == 1:  # guía de Effi que no es de un pedido: solo el sticker
             try:
@@ -997,6 +1010,11 @@ def ciclo3(gmail):
                 return  # no se sigue: se respeta el orden de Effi y se reintenta en el próximo ciclo
             continue
         if _hechos.get(tid) == version or _errores.get(tid, 0) >= 3:
+            continue
+        if 0 < _clave < 10 ** 12 and _clave <= piso:
+            # su guía es del punto de partida o anterior: ya salió (a mano o antes). No se toca, queda como está.
+            _hechos[tid] = version
+            _registrar({"etapa": 3, "hilo": tid, "accion": "anterior_al_punto_de_partida", "guia_id": _clave})
             continue
         try:
             hilo_ids = gmail.api.users().threads().get(userId="me", id=tid, format="minimal").execute()
