@@ -50,6 +50,14 @@ def _tokens(nombre):
     return {t for t in norm(nombre).split() if len(t) > 2}
 
 
+def _nombre_compatible(pedido: set, guia: set) -> bool:
+    """El nombre del pedido cabe en el de la guía, o el de la guía (mínimo 2 palabras) cabe en el del pedido
+    (p. ej. pedido «María Dahiana Restrepo» y guía «Dahiana Restrepo»). Dirección y ciudad se siguen exigiendo iguales."""
+    if not pedido or not guia:
+        return False
+    return pedido <= guia or (len(guia) >= 2 and guia <= pedido)
+
+
 def _telefonos(texto) -> set:
     """Cada número de teléfono por separado (la guía puede traer varios separados por | o coma), últimos 10 dígitos."""
     return {n[-10:] for n in re.findall(r"\d{7,}", re.sub(r"[ .\-()]", "", str(texto or "")))}
@@ -113,8 +121,8 @@ def validar(wc, guia, numero) -> list:
     nombres = [f"{x.get('first_name', '')} {x.get('last_name', '')}" for x in (envio, fact)]
     # Regla estricta: nombre, teléfono y ciudad deben coincidir tal cual; si no, el pedido NO se procesa.
     dest = _tokens(guia.get("destinatario"))
-    if not dest or not any(_tokens(n) and _tokens(n) <= dest for n in nombres):
-        problemas.append(f"el destinatario de la guía ({guia.get('destinatario')}) no trae todas las palabras del nombre del pedido")
+    if not dest or not any(_nombre_compatible(_tokens(n), dest) for n in nombres):
+        problemas.append(f"el destinatario de la guía ({guia.get('destinatario')}) no coincide con el nombre del pedido")
     # El teléfono NO se compara (puede venir mal escrito); se valida nombre + dirección + ciudad.
     dir_pedido = " ".join(str(x.get(k) or "") for x in (envio,) for k in ("address_1", "address_2")).strip() or \
         " ".join(str(fact.get(k) or "") for k in ("address_1", "address_2")).strip()
@@ -355,7 +363,8 @@ def procesar(gmail, thread_id):
         # No se manda correo ni se mueve el hilo: queda en REVISA SANDRA para que lo cierren a mano.
         if "imprimir" in Config.ETAPA3_PASOS and Config.PRINTNODE_KEY and Config.PRINTER_ETIQUETA:
             titulo = f"Guia {numero}"
-            if impresion.ya_impreso(Config.PRINTER_ETIQUETA, titulo):
+            if (impresion.ya_impreso(Config.PRINTER_ETIQUETA, titulo)
+                    or impresion.ya_impreso(Config.PRINTER_ETIQUETA, f"Guia {guia.get('numero_guia')}")):
                 reg["impreso"] = "la guía ya estaba impresa"
             else:
                 try:
@@ -389,7 +398,8 @@ def procesar(gmail, thread_id):
                 _marcar_inconsistencia(gmail, thread_id)
             return
         # orden: 1) etiqueta de la transportadora, 2) etiqueta remitente/destinatario (TSC), 3) hoja Garantía (impresora normal)
-        if not impresion.ya_impreso(Config.PRINTER_ETIQUETA, f"Guia {numero}"):  # si ya salió sola, no se repite
+        if not (impresion.ya_impreso(Config.PRINTER_ETIQUETA, f"Guia {numero}")
+                or impresion.ya_impreso(Config.PRINTER_ETIQUETA, f"Guia {guia.get('numero_guia')}")):  # si ya salió sola, no se repite
             impresion.imprimir(sticker, Config.PRINTER_ETIQUETA, f"Guia {numero}", cuadro=True)
         # cada hoja sale UNA sola vez por pedido: si ya hay un trabajo con ese título en la impresora, no se repite
         if not impresion.ya_impreso(Config.PRINTER_ETIQUETA, f"Etiqueta envio {numero}"):
@@ -742,7 +752,7 @@ def _pedidos_de_guia(res, pedidos) -> list:
     for o in pedidos:
         for x in (o.get("shipping") or {}, o.get("billing") or {}):
             n = _tokens(f"{x.get('first_name', '')} {x.get('last_name', '')}")
-            if n and n <= dest and (not ciu or not _ciudad(x.get("city")) or _misma_ciudad(ciu, _ciudad(x.get("city")))):
+            if n and _nombre_compatible(n, dest) and (not ciu or not _ciudad(x.get("city")) or _misma_ciudad(ciu, _ciudad(x.get("city")))):
                 if str(o.get("id") or "?") not in ids:
                     ids.append(str(o.get("id") or "?"))
                 break
