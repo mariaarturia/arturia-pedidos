@@ -132,4 +132,10 @@ def buscar_guia(guias, numero_pedido, nombre_cliente):
     toks = [t for t in norm(nombre_cliente).split() if len(t) > 2]
     if len(toks) < 2:
         return []
-    return [g for g in guias if all(t in norm(" ".join(v for _, v in _planos(g))) for t in toks[:2])]
+    # al menos 2 palabras del nombre del pedido (no solo las 2 primeras: la guía puede omitir un nombre, p. ej. «María»)
+    resultado = []
+    for g in guias:
+        texto = norm(" ".join(v for _, v in _planos(g)))
+        if sum(1 for t in toks if t in texto) >= 2:
+            resultado.append(g)
+    return resultado
