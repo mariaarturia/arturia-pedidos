@@ -50,12 +50,15 @@ class Gmail:
         if body["addLabelIds"] or body["removeLabelIds"]:
             self.api.users().threads().modify(userId="me", id=thread_id, body=body).execute()
 
-    def cerrar_revision(self, thread_id, destino):
+    def cerrar_revision(self, thread_id, destino, quitar_pago=False):
         """Despacho listo: agrega la etiqueta destino y retira SOLO la etiqueta exacta REVISA SANDRA
-        (nunca sus subcarpetas ni ninguna otra etiqueta)."""
+        (nunca sus subcarpetas ni ninguna otra etiqueta). Con quitar_pago=True retira además SOLO la etiqueta exacta PAGO."""
         a = self.id_etiqueta(destino)
         q = self.etiquetas().get("REVISA SANDRA")
-        body = {"addLabelIds": [a] if a else [], "removeLabelIds": [q] if q else []}
+        quitar = [q] if q else []
+        if quitar_pago and self.etiquetas().get("PAGO"):
+            quitar.append(self.etiquetas()["PAGO"])
+        body = {"addLabelIds": [a] if a else [], "removeLabelIds": quitar}
         if body["addLabelIds"] or body["removeLabelIds"]:
             self.api.users().threads().modify(userId="me", id=thread_id, body=body).execute()
 
@@ -67,6 +70,11 @@ class Gmail:
     def buscar_versiones(self, consulta, max_resultados=100) -> dict:
         """{id_del_hilo: historyId}. El historyId cambia cuando el hilo recibe algo nuevo."""
         r = self.api.users().threads().list(userId="me", q=consulta, maxResults=max_resultados).execute()
+        return {t["id"]: t.get("historyId") for t in r.get("threads", [])}
+
+    def buscar_versiones_exacta(self, id_etiqueta, consulta="", max_resultados=100) -> dict:
+        """Como buscar_versiones, pero SOLO hilos con esa etiqueta exacta (no sus subcarpetas)."""
+        r = self.api.users().threads().list(userId="me", labelIds=[id_etiqueta], q=consulta, maxResults=max_resultados).execute()
         return {t["id"]: t.get("historyId") for t in r.get("threads", [])}
 
     def hilo(self, thread_id) -> dict:
