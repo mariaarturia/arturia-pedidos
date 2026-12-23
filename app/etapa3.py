@@ -774,7 +774,7 @@ def escanear_effi(guias=None, pedidos=None) -> dict:
     return {"guias_hoy": len(filas), "de_pedido": de_pedido, "sin_pedido": sin_pedido}
 
 
-SIN_PEDIDO_MODO = os.environ.get("ETAPA3_SIN_PEDIDO", "log").strip().lower()  # "log" = solo anota; "imprimir" = saca el sticker
+SIN_PEDIDO_MODO = os.environ.get("ETAPA3_SIN_PEDIDO", "imprimir").strip().lower()  # "imprimir" = saca el sticker (por defecto); "log" = solo anota
 _sinped_hechos = set()   # números de guía sin pedido ya atendidas (sticker impreso o ya existente)
 _cache_hoy = {"t": 0.0, "r": None}
 
