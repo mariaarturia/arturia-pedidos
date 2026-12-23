@@ -771,7 +771,10 @@ def escanear_effi(guias=None, pedidos=None) -> dict:
             sin_pedido.append({"guia_id": orden, "guia": res.get("numero_guia"), "destinatario": res.get("destinatario"),
                                "ciudad": res.get("ciudad"), "estado": res.get("estado"), "fecha": res.get("fecha"),
                                "url_sticker": res.get("url_sticker")})
-    return {"guias_hoy": len(filas), "de_pedido": de_pedido, "sin_pedido": sin_pedido}
+    todas = [{"guia_id": o, "guia": r.get("numero_guia"), "destinatario": r.get("destinatario"), "ciudad": r.get("ciudad"),
+              "estado": r.get("estado"), "fecha": r.get("fecha"), "url_sticker": r.get("url_sticker")}
+             for o, r in sorted(filas, key=lambda x: x[0])]
+    return {"guias_hoy": len(filas), "de_pedido": de_pedido, "sin_pedido": sin_pedido, "todas": todas}
 
 
 SIN_PEDIDO_MODO = os.environ.get("ETAPA3_SIN_PEDIDO", "imprimir").strip().lower()  # "imprimir" = saca el sticker (por defecto); "log" = solo anota
@@ -779,11 +782,24 @@ _sinped_hechos = set()   # números de guía sin pedido ya atendidas (sticker im
 _cache_hoy = {"t": 0.0, "r": None}
 
 
+# Punto de partida: la guía de Jhon Florez (23-dic, 9:18 a. m.) ya salió; el sticker solo se saca de las guías POSTERIORES.
+# Lo que se imprimió a mano no se puede ver en la impresora, por eso hay un punto de partida fijo.
+SIN_PEDIDO_DESDE_GUIA = int(effi.solo_digitos(os.environ.get("ETAPA3_SIN_PEDIDO_DESDE", "240069273489"), 20) or 0)
+
+
+def _despues_de_partida(guia) -> bool:
+    try:
+        return int(effi.solo_digitos(guia, 20)) > SIN_PEDIDO_DESDE_GUIA
+    except ValueError:
+        return False
+
+
 def _guias_sin_pedido_hoy() -> list:
-    """Guías de Effi de HOY que no son de ningún pedido (garantías, cambios...), de la más antigua a la más nueva."""
+    """TODAS las guías vigentes de Effi de HOY, de la más antigua a la más nueva (luego se quitan las que son de un hilo
+    de REVISA SANDRA: esas las gestiona el proceso normal; las demás solo sacan el sticker)."""
     if time.time() - _cache_hoy["t"] > 120 or _cache_hoy["r"] is None:
         _cache_hoy["r"], _cache_hoy["t"] = escanear_effi(), time.time()
-    return [x for x in _cache_hoy["r"]["sin_pedido"] if x["guia"] not in _sinped_hechos]
+    return [x for x in _cache_hoy["r"]["todas"] if x["guia"] not in _sinped_hechos and _despues_de_partida(x["guia"])]
 
 
 def _atender_guia_sin_pedido(x) -> bool:
@@ -939,7 +955,8 @@ def ciclo3(gmail):
     base.sort(key=lambda kv: _clave_effi(gmail, kv[0]))
     # una sola fila en el orden de Effi: pedidos (hilos) y guías sin pedido mezclados por el id de la guía
     items = [(_clave_effi(gmail, tid), 0, tid, version) for tid, version in base]
-    items += [(int(x["guia_id"]), 1, x, None) for x in sinped]
+    reclamadas = {c for c, _t, _a, _b in items if c < 10 ** 12}   # guías que pertenecen a un hilo de REVISA SANDRA
+    items += [(int(x["guia_id"]), 1, x, None) for x in sinped if int(x["guia_id"]) not in reclamadas]
     items.sort(key=lambda it: (it[0], it[1]))
     for _clave, tipo, tid, version in items:
         if tipo == 1:  # guía de Effi que no es de un pedido: solo el sticker
