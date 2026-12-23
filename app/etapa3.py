@@ -906,7 +906,10 @@ _claves_effi = {}
 def _clave_effi(gmail, tid) -> int:
     """id interno de la guía de Effi del hilo (menor = creada antes). Sin guía: un número enorme (va al final)."""
     if tid in _claves_effi:
-        return _claves_effi[tid]
+        _c, _t = _claves_effi[tid]
+        # una guía encontrada se guarda; "sin guía todavía" solo 90 s, para ver la guía apenas la creen
+        if _c < 10 ** 12 or time.time() - _t < 90:
+            return _c
     clave = 10 ** 12
     try:
         h = gmail.api.users().threads().get(userId="me", id=tid, format="metadata", metadataHeaders=["Subject"]).execute()
@@ -936,7 +939,7 @@ def _clave_effi(gmail, tid) -> int:
                     clave = int(gid)
     except Exception:
         return clave  # no se guarda: se reintenta en el próximo ciclo
-    _claves_effi[tid] = clave
+    _claves_effi[tid] = (clave, time.time())
     return clave
 
 
