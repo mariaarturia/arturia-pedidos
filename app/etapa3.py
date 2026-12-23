@@ -32,8 +32,8 @@ log = logging.getLogger("etapa3")
 _hechos = {}    # hilo -> versión ya evaluada
 _espera = {"hasta": 0.0, "transitorio": False}   # si la página de la tienda va lenta: se espera y se reintenta (el orden de Effi no se rompe)
 _intentos_red = {}   # hilo -> intentos por lentitud de la página
-MAX_INTENTOS_RED = 6
-ESPERA_RED = 180     # segundos entre reintentos
+MAX_INTENTOS_RED = 4
+ESPERA_RED = 60     # segundos entre reintentos
 
 
 def _es_transitorio(e) -> bool:
@@ -43,7 +43,7 @@ def _es_transitorio(e) -> bool:
 
 _errores = {}
 _cache_guias = {"t": 0, "datos": []}
-_despacho = {"hecho": False}  # se activa cuando un pedido terminó (imprimió y cerró) para hacer una pausa antes del siguiente
+_despacho = {"hecho": False, "sticker": False}  # se activa cuando un pedido terminó (imprimió y cerró) para hacer una pausa antes del siguiente
 
 
 def _tokens(nombre):
@@ -366,6 +366,7 @@ def procesar(gmail, thread_id):
             if (impresion.ya_impreso(Config.PRINTER_ETIQUETA, titulo)
                     or impresion.ya_impreso(Config.PRINTER_ETIQUETA, f"Guia {guia.get('numero_guia')}")):
                 reg["impreso"] = "la guía ya estaba impresa"
+                _despacho["sticker"] = True
             else:
                 try:
                     sticker = _descargar_pdf(guia.get("url_sticker"))
@@ -377,6 +378,7 @@ def procesar(gmail, thread_id):
                 impresion.imprimir(sticker, Config.PRINTER_ETIQUETA, titulo, cuadro=True)
                 reg["impreso"] = "solo la guía"
                 _despacho["hecho"] = True
+                _despacho["sticker"] = True
         _registrar(reg)
         return
 
@@ -401,6 +403,7 @@ def procesar(gmail, thread_id):
         if not (impresion.ya_impreso(Config.PRINTER_ETIQUETA, f"Guia {numero}")
                 or impresion.ya_impreso(Config.PRINTER_ETIQUETA, f"Guia {guia.get('numero_guia')}")):  # si ya salió sola, no se repite
             impresion.imprimir(sticker, Config.PRINTER_ETIQUETA, f"Guia {numero}", cuadro=True)
+        _despacho["sticker"] = True
         # cada hoja sale UNA sola vez por pedido: si ya hay un trabajo con ese título en la impresora, no se repite
         if not impresion.ya_impreso(Config.PRINTER_ETIQUETA, f"Etiqueta envio {numero}"):
             impresion.imprimir(pdf_envio, Config.PRINTER_ETIQUETA, f"Etiqueta envio {numero}", cuadro=True)
@@ -749,7 +752,11 @@ def _pedidos_de_guia(res, pedidos) -> list:
     if not dest:
         return []
     ids = []
+    mia = effi.solo_digitos(res.get("numero_guia"), 20)
     for o in pedidos:
+        gw = effi.solo_digitos(o.get("guia_wp"), 20) if o.get("guia_wp") else ""
+        if gw and mia and gw != mia:
+            continue  # ese pedido ya tiene OTRA guía: no es el de esta
         for x in (o.get("shipping") or {}, o.get("billing") or {}):
             n = _tokens(f"{x.get('first_name', '')} {x.get('last_name', '')}")
             if n and _nombre_compatible(n, dest) and (not ciu or not _ciudad(x.get("city")) or _misma_ciudad(ciu, _ciudad(x.get("city")))):
@@ -1032,6 +1039,7 @@ def ciclo3(gmail):
                 _hechos[tid] = version
                 continue
             _despacho["hecho"] = False
+            _despacho["sticker"] = False
             _espera["transitorio"] = False
             procesar(gmail, tid)
             if _espera["transitorio"]:  # no se imprimió nada: la página no respondió
@@ -1039,8 +1047,19 @@ def ciclo3(gmail):
                 if _intentos_red[tid] < MAX_INTENTOS_RED:
                     _espera["hasta"] = time.time() + ESPERA_RED
                     _registrar({"etapa": 3, "hilo": tid, "accion": "reintento_programado", "intento": _intentos_red[tid],
-                                "razon": "la página de la tienda no respondió; se reintenta en 5 minutos (nada impreso)"})
+                                "razon": "la página de la tienda no respondió; se reintenta en 1 minuto (nada impreso)"})
                     return  # no se sigue con otros pedidos: se respeta el orden de Effi
+            if 0 < _clave < 10 ** 12 and not _despacho["sticker"]:
+                # el pedido quedó retenido (algo no coincide, falló un documento...): igual sale el sticker de SU guía,
+                # en su lugar de la fila, para que la secuencia de Effi no tenga huecos. Lo demás lo completa la bodega.
+                try:
+                    x = next((y for y in (_cache_hoy["r"] or {}).get("todas", []) if int(y["guia_id"]) == _clave), None)
+                    if x is not None and _atender_guia_sin_pedido(x, gmail):
+                        _registrar({"etapa": 3, "hilo": tid, "accion": "sticker_de_pedido_retenido", "guia": x.get("guia")})
+                        time.sleep(max(0, int(os.environ.get("ETAPA3_PAUSA", "75") or 75)))
+                except Exception as e:
+                    _registrar({"etapa": 3, "hilo": tid, "accion": "sticker_de_pedido_retenido_error", "razon": repr(e)[:150]})
+                    return  # se respeta el orden de Effi: se reintenta en el próximo ciclo
             _hechos[tid] = version
             if _despacho["hecho"]:  # pausa entre pedidos para no saturar la TSC ni la EPSON y que todo salga en orden
                 try:
