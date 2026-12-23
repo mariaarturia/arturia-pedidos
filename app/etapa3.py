@@ -769,8 +769,48 @@ def escanear_effi(guias=None, pedidos=None) -> dict:
             de_pedido += 1
         else:
             sin_pedido.append({"guia_id": orden, "guia": res.get("numero_guia"), "destinatario": res.get("destinatario"),
-                               "ciudad": res.get("ciudad"), "estado": res.get("estado"), "fecha": res.get("fecha")})
+                               "ciudad": res.get("ciudad"), "estado": res.get("estado"), "fecha": res.get("fecha"),
+                               "url_sticker": res.get("url_sticker")})
     return {"guias_hoy": len(filas), "de_pedido": de_pedido, "sin_pedido": sin_pedido}
+
+
+SIN_PEDIDO_MODO = os.environ.get("ETAPA3_SIN_PEDIDO", "log").strip().lower()  # "log" = solo anota; "imprimir" = saca el sticker
+_sinped_hechos = set()   # números de guía sin pedido ya atendidas (sticker impreso o ya existente)
+_cache_hoy = {"t": 0.0, "r": None}
+
+
+def _guias_sin_pedido_hoy() -> list:
+    """Guías de Effi de HOY que no son de ningún pedido (garantías, cambios...), de la más antigua a la más nueva."""
+    if time.time() - _cache_hoy["t"] > 120 or _cache_hoy["r"] is None:
+        _cache_hoy["r"], _cache_hoy["t"] = escanear_effi(), time.time()
+    return [x for x in _cache_hoy["r"]["sin_pedido"] if x["guia"] not in _sinped_hechos]
+
+
+def _atender_guia_sin_pedido(x) -> bool:
+    """Saca SOLO el sticker de la guía (la bodega mira si es garantía o cambio y gestiona el correo a mano).
+    Una sola vez por guía: si ya hay un trabajo con ese título en la impresora, no se repite. Devuelve True si imprimió."""
+    titulo = f"Guia {x['guia']}"
+    reg = {"etapa": 3, "sin_pedido": x["guia"], "destinatario": x.get("destinatario"), "ciudad": x.get("ciudad"), "modo": SIN_PEDIDO_MODO}
+    if SIN_PEDIDO_MODO != "imprimir":
+        reg["accion"] = "solo_anotada (modo prueba, no se imprimió)"
+        _registrar(reg)
+        _sinped_hechos.add(x["guia"])
+        return False
+    if not (Config.PRINTNODE_KEY and Config.PRINTER_ETIQUETA):
+        reg["accion"] = "sin_configurar"
+        _registrar(reg)
+        return False
+    if impresion.ya_impreso(Config.PRINTER_ETIQUETA, titulo):
+        reg["accion"] = "ya_impresa"
+        _registrar(reg)
+        _sinped_hechos.add(x["guia"])
+        return False
+    sticker = _descargar_pdf(x.get("url_sticker"))
+    impresion.imprimir(sticker, Config.PRINTER_ETIQUETA, titulo, cuadro=True)
+    reg["accion"] = "sticker_impreso"
+    _registrar(reg)
+    _sinped_hechos.add(x["guia"])
+    return True
 
 
 def _escaneo_effi_log():
@@ -781,7 +821,7 @@ def _escaneo_effi_log():
     try:
         r = escanear_effi()  # SOLO las guías de HOY (por fecha), nunca las de días atrás
         _registrar({"etapa": 3, "escaneo_effi": "solo_lectura", "guias_hoy": r["guias_hoy"], "de_pedido": r["de_pedido"],
-                    "sin_pedido_total": len(r["sin_pedido"]), "sin_pedido": r["sin_pedido"][-40:]})
+                    "sin_pedido_total": len(r["sin_pedido"]), "sin_pedido": [{k: v for k, v in x.items() if k != "url_sticker"} for x in r["sin_pedido"][-40:]]})
     except Exception as e:
         _registrar({"etapa": 3, "escaneo_effi": "error", "razon": repr(e)[:150]})
 
@@ -883,7 +923,12 @@ def ciclo3(gmail):
     hilos = gmail.buscar_versiones(f'label:"revisa sandra" (from:{Config.CORREO_PEDIDOS} OR from:me) newer_than:{Config.DIAS_ATRAS + 5}d '
                                    "-label:productos-despachados -label:inconsistencias-envios")
     pendientes = [t for t, v in hilos.items() if _hechos.get(t) != v and _errores.get(t, 0) < 3]
-    if Config.ETAPA3 == "live" and pendientes and not puede_procesar():
+    try:
+        sinped = _guias_sin_pedido_hoy() if SIN_PEDIDO_MODO == "imprimir" or Config.ETAPA3 != "off" else []
+    except Exception as e:
+        sinped = []
+        _registrar({"etapa": 3, "sin_pedido": "error", "razon": repr(e)[:150]})
+    if Config.ETAPA3 == "live" and (pendientes or (sinped and SIN_PEDIDO_MODO == "imprimir")) and not puede_procesar():
         return
     if pendientes and time.time() < _espera["hasta"]:
         return  # la página iba lenta: se espera antes de reintentar (y no se saltan pedidos)
@@ -892,7 +937,19 @@ def ciclo3(gmail):
     # Los hilos cuya guía no se encuentra van al final, y entre ellos se respeta el orden de la carpeta (abajo -> arriba).
     base = list(reversed(list(hilos.items())))
     base.sort(key=lambda kv: _clave_effi(gmail, kv[0]))
-    for tid, version in base:
+    # una sola fila en el orden de Effi: pedidos (hilos) y guías sin pedido mezclados por el id de la guía
+    items = [(_clave_effi(gmail, tid), 0, tid, version) for tid, version in base]
+    items += [(int(x["guia_id"]), 1, x, None) for x in sinped]
+    items.sort(key=lambda it: (it[0], it[1]))
+    for _clave, tipo, tid, version in items:
+        if tipo == 1:  # guía de Effi que no es de un pedido: solo el sticker
+            try:
+                if _atender_guia_sin_pedido(tid):
+                    time.sleep(max(0, int(os.environ.get("ETAPA3_PAUSA", "75") or 75)))
+            except Exception as e:
+                _registrar({"etapa": 3, "sin_pedido": tid.get("guia"), "accion": "error", "razon": repr(e)[:150]})
+                return  # no se sigue: se respeta el orden de Effi y se reintenta en el próximo ciclo
+            continue
         if _hechos.get(tid) == version or _errores.get(tid, 0) >= 3:
             continue
         try:
