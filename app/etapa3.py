@@ -695,17 +695,31 @@ HORARIO = {0: (9, 20), 1: (9, 20), 2: (9, 20), 3: (9, 20), 4: (9, 20), 5: (9, 30
 CIERRE_SEMANA = (17, 0)
 
 
+# Días festivos (el bot no saca nada). Se pueden agregar más sin tocar el programa con la variable
+# ETAPA3_DIAS_CERRADOS en Render: fechas AAAA-MM-DD separadas por coma (ej. 2027-01-11,2027-03-22).
+DIAS_CERRADOS = {"2026-12-25", "2027-01-01"}
+
+
 def _hora_cierre():
     m = re.fullmatch(r"(\d{1,2}):(\d{2})", os.environ.get("ETAPA3_CIERRE_SEMANA", "").strip())
     return (int(m.group(1)), int(m.group(2))) if m else CIERRE_SEMANA
 
 
+def _dias_cerrados() -> set:
+    extra = {x.strip() for x in os.environ.get("ETAPA3_DIAS_CERRADOS", "").split(",") if re.fullmatch(r"\d{4}-\d{2}-\d{2}", x.strip())}
+    return DIAS_CERRADOS | extra
+
+
 def horario_abierto(ahora=None) -> bool:
     """True si a esta hora (Colombia) se pueden sacar pedidos. ETAPA3_HORARIO=off apaga la regla;
-    ETAPA3_CIERRE_SEMANA=HH:MM cambia la hora de cierre de lunes a viernes (por defecto 17:00)."""
+    ETAPA3_CIERRE_SEMANA=HH:MM cambia la hora de cierre de lunes a viernes (por defecto 17:00).
+    Festivos (no se saca nada): DIAS_CERRADOS + la variable ETAPA3_DIAS_CERRADOS."""
     if os.environ.get("ETAPA3_HORARIO", "").strip().lower() == "off":
         return True
     ahora = ahora or datetime.now(TZ)
+    fecha = ahora.strftime("%Y-%m-%d")
+    if fecha in _dias_cerrados():
+        return False                                          # festivo: no se saca nada
     desde = HORARIO.get(ahora.weekday())  # 6 = domingo: no está en la tabla
     if not desde:
         return False
