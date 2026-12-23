@@ -16,7 +16,7 @@ def disponible() -> bool:
 
 
 def _get(ruta, **params):
-    return requests.get(_base() + ruta, params=params, timeout=60,
+    return requests.get(_base() + ruta, params=params, timeout=120,
                         headers={"X-Arturia-Clave": os.environ.get("WP_DOCS_CLAVE", "")})
 
 
