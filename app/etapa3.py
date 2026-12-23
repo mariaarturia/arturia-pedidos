@@ -39,7 +39,7 @@ ESPERA_RED = 60     # segundos entre reintentos
 def _es_transitorio(e) -> bool:
     """Fallo de red/lentitud de la página (no es un problema del pedido): se puede reintentar sin riesgo."""
     t = repr(e)
-    return any(x in t for x in ("Timeout", "timed out", "ConnectionError", "ConnectionPool", "502", "503", "504", "Max retries"))
+    return any(x in t for x in ("Timeout", "timed out", "ConnectionError", "ConnectionPool", "502", "503", "504", "Max retries", "Just a moment"))
 
 _errores = {}
 _cache_guias = {"t": 0, "datos": []}
@@ -192,7 +192,7 @@ def _guias():
     return _cache_guias["datos"]
 
 
-TOLERANCIA_PAGO = 2000  # pesos: diferencias de hasta $2.000 entre pagos y pedido se aceptan
+TOLERANCIA_PAGO = 3500  # pesos: diferencias de hasta $3.500 entre pagos y pedido se aceptan
 _cache_comprobantes = {}  # (mensaje, adjunto) -> lectura, para no leer dos veces el mismo comprobante
 
 
@@ -212,7 +212,7 @@ def _es_factura_de_la_tienda(nombre) -> bool:
 
 def validar_pagos(gmail, hilo, wc, reg):
     """Lista de problemas de pago. Transferencia/consignación: la suma de los comprobantes del hilo debe
-    igualar el total del pedido (tolerancia $2.000). Tarjeta/Wompi/Addi: lo aprueba la pasarela, se anota."""
+    igualar el total del pedido (tolerancia $3.500). Tarjeta/Wompi/Addi: lo aprueba la pasarela, se anota."""
     medio = norm(f"{wc.get('payment_method') or ''} {wc.get('payment_method_title') or ''}")
     total = float(wc.get("total") or 0)
     reg["medio_pago"] = (wc.get("payment_method_title") or wc.get("payment_method") or "")[:40]
