@@ -30,6 +30,17 @@ def numero_de_pedido(asunto: str):
 
 log = logging.getLogger("etapa3")
 _hechos = {}    # hilo -> versión ya evaluada
+_espera = {"hasta": 0.0, "transitorio": False}   # si la página de la tienda va lenta: se espera y se reintenta (el orden de Effi no se rompe)
+_intentos_red = {}   # hilo -> intentos por lentitud de la página
+MAX_INTENTOS_RED = 3
+ESPERA_RED = 300     # segundos entre reintentos
+
+
+def _es_transitorio(e) -> bool:
+    """Fallo de red/lentitud de la página (no es un problema del pedido): se puede reintentar sin riesgo."""
+    t = repr(e)
+    return any(x in t for x in ("Timeout", "timed out", "ConnectionError", "ConnectionPool", "502", "503", "504", "Max retries"))
+
 _errores = {}
 _cache_guias = {"t": 0, "datos": []}
 _despacho = {"hecho": False}  # se activa cuando un pedido terminó (imprimió y cerró) para hacer una pausa antes del siguiente
@@ -372,6 +383,7 @@ def procesar(gmail, thread_id):
             pdf_gar = wpdocs.garantia_pdf(numero, crear=True)
         except Exception as e:
             reg.update(accion="inconsistencia", razon=f"no se pudieron preparar los documentos: {repr(e)[:150]}")
+            _espera["transitorio"] = _es_transitorio(e)
             _registrar(reg)
             if Config.ETAPA3 == "live":
                 _marcar_inconsistencia(gmail, thread_id)
@@ -379,8 +391,11 @@ def procesar(gmail, thread_id):
         # orden: 1) etiqueta de la transportadora, 2) etiqueta remitente/destinatario (TSC), 3) hoja Garantía (impresora normal)
         if not impresion.ya_impreso(Config.PRINTER_ETIQUETA, f"Guia {numero}"):  # si ya salió sola, no se repite
             impresion.imprimir(sticker, Config.PRINTER_ETIQUETA, f"Guia {numero}", cuadro=True)
-        impresion.imprimir(pdf_envio, Config.PRINTER_ETIQUETA, f"Etiqueta envio {numero}", cuadro=True)
-        impresion.imprimir(pdf_gar, Config.PRINTER_PEDIDO, f"Garantia {numero}")
+        # cada hoja sale UNA sola vez por pedido: si ya hay un trabajo con ese título en la impresora, no se repite
+        if not impresion.ya_impreso(Config.PRINTER_ETIQUETA, f"Etiqueta envio {numero}"):
+            impresion.imprimir(pdf_envio, Config.PRINTER_ETIQUETA, f"Etiqueta envio {numero}", cuadro=True)
+        if not impresion.ya_impreso(Config.PRINTER_PEDIDO, f"Garantia {numero}"):
+            impresion.imprimir(pdf_gar, Config.PRINTER_PEDIDO, f"Garantia {numero}")
         reg["impreso"] = True
     if "cierre" in Config.ETAPA3_PASOS:
         asunto = f"Despacho pedido #{numero}"
@@ -869,6 +884,8 @@ def ciclo3(gmail):
     pendientes = [t for t, v in hilos.items() if _hechos.get(t) != v and _errores.get(t, 0) < 3]
     if Config.ETAPA3 == "live" and pendientes and not puede_procesar():
         return
+    if pendientes and time.time() < _espera["hasta"]:
+        return  # la página iba lenta: se espera antes de reintentar (y no se saltan pedidos)
     _escaneo_effi_log()  # solo lectura: anota qué guías de Effi no son de ningún pedido (no imprime nada)
     # Orden de Effi, de abajo hacia arriba: primero la guía más antigua (id menor) que aún está pendiente.
     # Los hilos cuya guía no se encuentra van al final, y entre ellos se respeta el orden de la carpeta (abajo -> arriba).
@@ -883,7 +900,15 @@ def ciclo3(gmail):
                 _hechos[tid] = version
                 continue
             _despacho["hecho"] = False
+            _espera["transitorio"] = False
             procesar(gmail, tid)
+            if _espera["transitorio"]:  # no se imprimió nada: la página no respondió
+                _intentos_red[tid] = _intentos_red.get(tid, 0) + 1
+                if _intentos_red[tid] < MAX_INTENTOS_RED:
+                    _espera["hasta"] = time.time() + ESPERA_RED
+                    _registrar({"etapa": 3, "hilo": tid, "accion": "reintento_programado", "intento": _intentos_red[tid],
+                                "razon": "la página de la tienda no respondió; se reintenta en 5 minutos (nada impreso)"})
+                    return  # no se sigue con otros pedidos: se respeta el orden de Effi
             _hechos[tid] = version
             if _despacho["hecho"]:  # pausa entre pedidos para no saturar la TSC ni la EPSON y que todo salga en orden
                 try:
