@@ -915,6 +915,9 @@ def _escaneo_effi_log():
 
 
 _claves_effi = {}
+_ultimo_orden = {"v": None}
+_fallos_clave = {}   # hilo -> veces seguidas que no se pudo averiguar su guía por un error (tienda, Effi o Gmail lentos)
+MAX_FALLOS_CLAVE = 3  # ~2 minutos (1 intento por minuto) de espera para no saltar guías; después ese hilo se deja al final y se sigue
 
 
 def _clave_effi(gmail, tid) -> int:
@@ -952,7 +955,13 @@ def _clave_effi(gmail, tid) -> int:
                 if gid and str(gid).isdigit():
                     clave = int(gid)
     except Exception:
+        _fallos_clave[tid] = _fallos_clave.get(tid, 0) + 1
         return clave  # no se guarda: se reintenta en el próximo ciclo
+    if clave >= 10 ** 12 and wc and wc.get("guia_wp"):
+        # la guía está escrita en WordPress pero no se pudo ubicar en Effi: NO es "sin guía todavía", es que no se sabe aún.
+        _fallos_clave[tid] = _fallos_clave.get(tid, 0) + 1
+        return clave  # no se guarda
+    _fallos_clave.pop(tid, None)
     _claves_effi[tid] = (clave, time.time())
     return clave
 
@@ -1042,11 +1051,21 @@ def ciclo3(gmail):
     # Los hilos cuya guía no se encuentra van al final, y entre ellos se respeta el orden de la carpeta (abajo -> arriba).
     base = list(reversed(list(hilos.items())))
     base.sort(key=lambda kv: _clave_effi(gmail, kv[0]))
+    dudosos = [t for t, _v in base if 0 < _fallos_clave.get(t, 0) < MAX_FALLOS_CLAVE]
+    if dudosos:
+        # no se pudo ubicar la guía de algún pedido (error pasajero): no se saca NADA hasta saberlo, para no saltar guías
+        _registrar({"etapa": 3, "orden": "esperando_para_no_saltar_guias", "hilos": dudosos[:6],
+                    "intento": max(_fallos_clave.get(t, 0) for t in dudosos)})
+        return
     # una sola fila en el orden de Effi: pedidos (hilos) y guías sin pedido mezclados por el id de la guía
     items = [(_clave_effi(gmail, tid), 0, tid, version) for tid, version in base]
     reclamadas = {c for c, _t, _a, _b in items if c < 10 ** 12}   # guías que pertenecen a un hilo de REVISA SANDRA
     items += [(int(x["guia_id"]), 1, x, None) for x in sinped if int(x["guia_id"]) not in reclamadas]
     items.sort(key=lambda it: (it[0], it[1]))
+    _orden = [(it[2]["guia"] if it[1] == 1 else it[2], it[0]) for it in items][:12]
+    if _orden != _ultimo_orden["v"]:
+        _ultimo_orden["v"] = _orden
+        _registrar({"etapa": 3, "orden_del_ciclo": [{"hilo_o_guia": a, "clave": b} for a, b in _orden]})
     piso = _piso_id()
     if piso is None:
         return  # sin leer Effi no se sabe qué ya salió: no se imprime nada (se reintenta en el próximo ciclo)
