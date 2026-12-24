@@ -40,7 +40,9 @@ ESPERA_RED = 60     # segundos entre reintentos
 def _es_transitorio(e) -> bool:
     """Fallo de red/lentitud de la página (no es un problema del pedido): se puede reintentar sin riesgo."""
     t = repr(e)
-    return any(x in t for x in ("Timeout", "timed out", "ConnectionError", "ConnectionPool", "502", "503", "504", "Max retries", "Just a moment"))
+    if re.search(r"\b50[234]\b", t):  # código HTTP como palabra suelta (un número de pedido como 224504 NO cuenta)
+        return True
+    return any(x in t for x in ("Timeout", "timed out", "ConnectionError", "ConnectionPool", "Max retries", "Just a moment"))
 
 _errores = {}
 _cache_guias = {"t": 0, "datos": []}
@@ -1117,11 +1119,11 @@ def ciclo3(gmail):
             procesar(gmail, tid)
             if _espera["transitorio"]:  # no se imprimió nada: la página no respondió
                 _intentos_red[tid] = _intentos_red.get(tid, 0) + 1
-                if _intentos_red[tid] < MAX_INTENTOS_RED:
-                    _espera["hasta"] = time.time() + ESPERA_RED
-                    _registrar({"etapa": 3, "hilo": tid, "accion": "reintento_programado", "intento": _intentos_red[tid],
-                                "razon": "la página de la tienda no respondió; se reintenta en 1 minuto (nada impreso)"})
-                    return  # no se sigue con otros pedidos: se respeta el orden de Effi
+                # NUNCA se da por vencido ni se pasa al siguiente: el pedido se saca completo (3 hojas + cierre) o no se saca nada
+                _espera["hasta"] = time.time() + ESPERA_RED
+                _registrar({"etapa": 3, "hilo": tid, "accion": "reintento_programado", "intento": _intentos_red[tid],
+                            "razon": "la página de la tienda no respondió; se reintenta en 1 minuto (nada impreso, no se sigue con otros pedidos)"})
+                return  # no se sigue con otros pedidos: se respeta el orden de Effi
             if 0 < _clave < 10 ** 12 and not _despacho["sticker"]:
                 # el pedido quedó retenido (algo no coincide, falló un documento...): igual sale el sticker de SU guía,
                 # en su lugar de la fila, para que la secuencia de Effi no tenga huecos. Lo demás lo completa la bodega.
