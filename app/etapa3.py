@@ -5,6 +5,7 @@ PRODUCTOS DESPACHADOS. Si algo no coincide no envía nada y deja el hilo en INCO
 
 ETAPA3=shadow (por defecto): valida y registra lo que haría, sin imprimir ni escribir.
 """
+import hashlib
 import logging
 import os
 import re
@@ -194,6 +195,7 @@ def _guias():
 
 TOLERANCIA_PAGO = 3500  # pesos: diferencias de hasta $3.500 entre pagos y pedido se aceptan
 _cache_comprobantes = {}  # (mensaje, adjunto) -> lectura, para no leer dos veces el mismo comprobante
+_hash_adjuntos = {}       # (mensaje, adjunto) -> huella de la imagen, para no contar dos veces la misma imagen repetida en el hilo
 
 
 def comparar_pagos(suma, total, tol=TOLERANCIA_PAGO):
@@ -220,6 +222,7 @@ def validar_pagos(gmail, hilo, wc, reg):
         reg["pago"] = "pasarela: no se compara contra comprobantes"
         return []
     vistos, suma, leidos, leidos_total = set(), 0.0, 0, 0
+    imagenes_vistas, nombres_vistos = set(), set()
     for m in hilo["mensajes"]:
         if m.get("bot"):  # solo se descartan los correos del propio bot; el comprobante suele venir en el primer correo
             continue
@@ -228,17 +231,34 @@ def validar_pagos(gmail, hilo, wc, reg):
                 continue
             if len(_cache_comprobantes) > 400:
                 _cache_comprobantes.clear()
+                _hash_adjuntos.clear()
             if leidos_total >= 8:
                 break
             clave = (a["mensaje"], a.get("attachment_id") or a["nombre"])
             if clave not in _cache_comprobantes:
                 try:
                     from . import lectura
-                    _cache_comprobantes[clave] = lectura.leer_comprobante(gmail.bajar_adjunto(a), a["mime"])
+                    datos = gmail.bajar_adjunto(a)
+                    _hash_adjuntos[clave] = hashlib.sha256(datos).hexdigest()
+                    _cache_comprobantes[clave] = lectura.leer_comprobante(datos, a["mime"])
                 except Exception as e:
                     _cache_comprobantes[clave] = {"legible": False, "error": repr(e)[:80]}
+            huella = _hash_adjuntos.get(clave)
+            if huella and huella in imagenes_vistas:
+                # la MISMA imagen (idéntica byte a byte) repetida en otro correo del hilo (respuestas, reenvíos): es un solo pago
+                reg["repetidos"] = reg.get("repetidos", 0) + 1
+                continue
+            if huella:
+                imagenes_vistas.add(huella)
             leidos_total += 1
             c = _cache_comprobantes[clave]
+            if c.get("legible") and c.get("valor"):
+                # mismo archivo (mismo nombre) con el mismo valor, fecha y medio: es el mismo comprobante, aunque la imagen venga re-codificada
+                firma = (norm(a.get("nombre") or ""), c.get("valor"), c.get("fecha"), c.get("medio"))
+                if firma in nombres_vistos:
+                    reg["repetidos"] = reg.get("repetidos", 0) + 1
+                    continue
+                nombres_vistos.add(firma)
             reg.setdefault("lecturas", []).append({k: (c.get(k) if k != "error" else str(c.get(k))[:80])
                                                     for k in ("legible", "valor", "medio", "fecha", "error") if k in c})
             if not c.get("legible") or not c.get("valor"):
